@@ -1,0 +1,591 @@
+<div id="dcSection1Root" class="ui-dc-root">
+  <input type="hidden" id="selectChart" value="adult">
+  <div id="dcChartAlert" class="alert alert-danger d-none mb-2 py-2 px-3" role="alert"></div>
+
+  <details id="dcExamCard" class="card mb-3">
+    <summary class="card-header py-2 px-3 d-flex align-items-center justify-content-between" style="cursor:pointer;list-style:none;">
+      <span class="font-weight-bold small"><i class="fas fa-notes-medical mr-1 text-info" aria-hidden="true"></i>Chief Complaint, Diagnosis &amp; Treatment Plan</span>
+      <span class="small text-muted">Click to toggle</span>
+    </summary>
+    <form id="dcQuickExamForm" class="p-3">
+      <div class="form-row">
+        <div class="col-12 col-md-6 mb-2">
+          <label for="dcExamComplaint" class="small text-muted mb-1">Chief Complaint</label>
+          <textarea id="dcExamComplaint" name="chiefComplaint" rows="2" class="form-control form-control-sm ui-dc-exam-textarea" placeholder="e.g., Pain in lower right molar for 3 days"></textarea>
+        </div>
+        <div class="col-12 col-md-6 mb-2">
+          <label for="dcExamFindings" class="small text-muted mb-1">Oral Examination / Findings</label>
+          <textarea id="dcExamFindings" name="oralExam" rows="2" class="form-control form-control-sm ui-dc-exam-textarea" placeholder="e.g., Deep occlusal caries #46, tender on percussion"></textarea>
+        </div>
+        <div class="col-12 col-md-6 mb-2">
+          <label for="dcExamDiagnosis" class="small text-muted mb-1">Diagnosis</label>
+          <textarea id="dcExamDiagnosis" name="diagnosis" rows="2" class="form-control form-control-sm ui-dc-exam-textarea" placeholder="e.g., Irreversible pulpitis #46"></textarea>
+        </div>
+        <div class="col-12 col-md-6 mb-2">
+          <label for="dcExamPlan" class="small text-muted mb-1">Treatment Plan</label>
+          <textarea id="dcExamPlan" name="treatmentPlan" rows="2" class="form-control form-control-sm ui-dc-exam-textarea" placeholder="e.g., RCT + Zirconia Crown #46"></textarea>
+        </div>
+      </div>
+      <div class="d-flex flex-wrap align-items-center justify-content-between mt-1 ui-dc-gap-sm">
+        <span id="dcExamFeedback" class="small text-muted" role="status" aria-live="polite">Auto-saves exam notes</span>
+        <button type="submit" id="dcSaveExamBtn" class="btn btn-xs btn-primary">Save Exam Notes</button>
+      </div>
+    </form>
+  </details>
+
+  <div class="d-flex flex-wrap align-items-center justify-content-between mb-2 ui-dc-gap-sm">
+    <div class="d-flex flex-wrap align-items-center ui-dc-gap-sm">
+      <label for="dcChartTypeSelect" class="small font-weight-bold mb-0">Dentition:</label>
+      <select id="dcChartTypeSelect" class="form-control form-control-sm ui-dc-select-auto" aria-label="Dentition chart type">
+        <option value="adult" selected>Permanent (32 Teeth)</option>
+        <option value="pediatric">Pediatric (20 Teeth)</option>
+        <option value="both">Mixed Dentition (52 Teeth)</option>
+      </select>
+      <span class="badge badge-light border" title="FDI World Dental Federation two-digit tooth numbering">FDI Notation</span>
+      <span id="dcSelectedTeethBadge" class="badge badge-pill badge-info tabular-nums" role="status" aria-live="polite">0 teeth selected</span>
+      <span id="dcChartedSummaryBadge" class="badge badge-pill badge-secondary tabular-nums">0 charted</span>
+    </div>
+    <div class="d-flex flex-wrap align-items-center ui-dc-gap-sm">
+      <button type="button" id="dcQuadrantToggleBtn" class="btn btn-xs btn-outline-primary d-lg-none" aria-pressed="true"><i class="fas fa-th mr-1" aria-hidden="true"></i>2x8 Grid</button>
+      <button type="button" id="selectAll" class="btn btn-sm btn-outline-secondary">Select All</button>
+      <button type="button" id="clearSelection" class="btn btn-sm btn-outline-secondary">Clear</button>
+      <button type="button" id="teethNotesUpper" class="btn btn-sm btn-outline-secondary"><i class="far fa-sticky-note mr-1" aria-hidden="true"></i>Upper Notes</button>
+      <button type="button" id="teethNotesLower" class="btn btn-sm btn-outline-secondary"><i class="far fa-sticky-note mr-1" aria-hidden="true"></i>Lower Notes</button>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-9 col-12 mb-3 mb-lg-0">
+      <div id="dcChartFocusWrap" class="teethchartContainer border rounded p-2 mb-3 ui-dc-quadrant-mode" tabindex="-1">
+        <div id="desktopDentalChart" class="chart" role="region" aria-label="32-tooth permanent dental odontogram"></div>
+        <div id="desktopPediatricChart" class="chart d-none" role="region" aria-label="20-tooth pediatric dental odontogram"></div>
+        <div id="desktopBothDentalChart" class="chart d-none" role="region" aria-label="Mixed permanent and pediatric odontogram"></div>
+      </div>
+
+      <div id="dcMobileStickyCondBar" class="ui-dc-sticky-cond-bar d-lg-none mb-3" role="toolbar" aria-label="Quick apply condition">
+        <span class="small font-weight-bold text-muted mr-1" id="dcStickySelCount">0 sel:</span>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="1" data-cond-cls="ui-tooth-caries">Caries</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="2" data-cond-cls="ui-tooth-fracture">Fracture</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="3" data-cond-cls="ui-tooth-mobility">Mobility</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="4" data-cond-cls="ui-tooth-rootstump">Root Stump</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="5" data-cond-cls="ui-tooth-missing">Missing</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="8" data-cond-cls="ui-tooth-impacted">Impacted</button>
+        <button type="button" class="btn btn-xs btn-outline-secondary action" data-condition-id="10" data-cond-cls="ui-tooth-abscess">Abscess</button>
+      </div>
+
+      <div class="d-flex flex-wrap align-items-center justify-content-between mb-2 ui-dc-gap-sm">
+        <h2 class="h6 m-0">Recorded Dental Conditions</h2>
+        <button type="button" id="dcSaveAndContinue" class="btn btn-sm btn-primary">Save &amp; Continue to Procedures <i class="fas fa-arrow-right ml-1" aria-hidden="true"></i></button>
+      </div>
+      <div id="detailConditionsWrap"></div>
+    </div>
+
+    <div class="col-lg-3 col-12">
+      <div class="ConditionListContainer card p-2" id="diseasebutton">
+        <div class="small font-weight-bold text-muted px-2 pb-1 text-uppercase">Apply Condition</div>
+        <div class="ConditionList ui-dc-cond-grid" role="group" aria-label="Dental conditions">
+          <button type="button" id="caries" class="list-group-item list-group-item-action action" data-condition-id="1" data-cond-cls="ui-tooth-caries"><span class="title">Caries</span></button>
+          <button type="button" id="fracture" class="list-group-item list-group-item-action action" data-condition-id="2" data-cond-cls="ui-tooth-fracture"><span class="title">Fracture</span></button>
+          <button type="button" id="mobility" class="list-group-item list-group-item-action action" data-condition-id="3" data-cond-cls="ui-tooth-mobility"><span class="title">Mobility</span></button>
+          <button type="button" id="rootStump" class="list-group-item list-group-item-action action" data-condition-id="4" data-cond-cls="ui-tooth-rootstump"><span class="title">Root Stump</span></button>
+          <button type="button" id="missingTooth" class="list-group-item list-group-item-action action" data-condition-id="5" data-cond-cls="ui-tooth-missing"><span class="title">Missing Tooth</span></button>
+          <button type="button" id="abrasion" class="list-group-item list-group-item-action action" data-condition-id="6" data-cond-cls="ui-tooth-dentin"><span class="title">Abrasion</span></button>
+          <button type="button" id="attrition" class="list-group-item list-group-item-action action" data-condition-id="7" data-cond-cls="ui-tooth-dentin"><span class="title">Attrition</span></button>
+          <button type="button" id="impacted" class="list-group-item list-group-item-action action" data-condition-id="8" data-cond-cls="ui-tooth-impacted"><span class="title">Impacted</span></button>
+          <button type="button" id="supraErupted" class="list-group-item list-group-item-action action" data-condition-id="9" data-cond-cls="ui-tooth-supraerupted"><span class="title">Supra Erupted</span></button>
+          <button type="button" id="periapicalAbscess" class="list-group-item list-group-item-action action" data-condition-id="10" data-cond-cls="ui-tooth-abscess"><span class="title">Periapical Abscess</span></button>
+        </div>
+        <hr class="my-2">
+        <button type="button" id="removeConditions" class="btn btn-sm btn-outline-danger btn-block action" data-condition-id="0">Remove All Conditions</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var ADULT_UPPER = ['18', '17', '16', '15', '14', '13', '12', '11', '21', '22', '23', '24', '25', '26', '27', '28'];
+  var ADULT_LOWER = ['48', '47', '46', '45', '44', '43', '42', '41', '31', '32', '33', '34', '35', '36', '37', '38'];
+  var PED_UPPER = ['55', '54', '53', '52', '51', '61', '62', '63', '64', '65'];
+  var PED_LOWER = ['85', '84', '83', '82', '81', '71', '72', '73', '74', '75'];
+
+  function qsa(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function activeChartEl() {
+    var mode = (document.getElementById('selectChart') || {}).value || 'adult';
+    if (mode === 'pediatric') return document.getElementById('desktopPediatricChart');
+    if (mode === 'both') return document.getElementById('desktopBothDentalChart');
+    return document.getElementById('desktopDentalChart');
+  }
+
+  var TOOTH_FALLBACK_SVG = "data:image/svg+xml;utf8,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 40 84%22%3E%3Crect x=%226%22 y=%228%22 width=%2228%22 height=%2268%22 rx=%2212%22 fill=%22%23eef4f3%22 stroke=%22%230b6466%22 stroke-width=%222%22/%3E%3C/svg%3E";
+
+  function renderToothRow(teeth, arch, folder, prefix) {
+    var rowCls = 'ui-dc-tooth-row' + (teeth.length <= 10 ? ' ui-dc-tooth-row-ped' : '');
+    return '<div class="' + rowCls + '">' +
+      teeth.map(function (t, idx) {
+        var midCls = idx === (Math.floor(teeth.length / 2) - 1) ? ' ui-dc-mid-left' : '';
+        return '<button type="button" id="' + prefix + t + '" data-tooth="' + t + '" class="tooth' + midCls + '" aria-pressed="false" aria-label="Tooth ' + t + '">' +
+          '<span class="ui-dc-tooth-art ' + arch + '"><img src="/Content/images/dental/' + folder + '/' + t + '.svg?v=43" class="' + arch + '" width="38" height="82" loading="eager" decoding="sync" alt="" aria-hidden="true" onerror="this.onerror=null;this.src=\'' + TOOTH_FALLBACK_SVG + '\';"></span>' +
+          '<span class="ui-dc-tooth-num tabular-nums">' + t + '</span>' +
+        '</button>';
+      }).join('') +
+    '</div>';
+  }
+
+  var lastChartedEntries = [];
+  var ALL_COND_CLASSES = [
+    'ui-tooth-has-condition', 'ui-tooth-caries', 'ui-tooth-fracture', 'ui-tooth-mobility',
+    'ui-tooth-rootstump', 'ui-tooth-missing', 'ui-tooth-impacted', 'ui-tooth-supraerupted',
+    'ui-tooth-abscess', 'ui-tooth-rct', 'ui-tooth-crown', 'ui-tooth-dentin',
+    'ui-tooth-extraction', 'ui-tooth-bleeding'
+  ];
+
+  function resolveConditionCssClass(rawCls, condText) {
+    var rc = String(rawCls || '').toLowerCase();
+    var txt = String(condText || '').toLowerCase();
+    if (rc.indexOf('ui-tooth-') === 0) return rc;
+    if (/abscess|periapical/.test(txt) || rc === 'cond-abscess') return 'ui-tooth-abscess';
+    if (/mobility/.test(txt) || rc === 'cond-mobility') return 'ui-tooth-mobility';
+    if (/root\s*stump/.test(txt) || rc === 'cond-rootstump') return 'ui-tooth-rootstump';
+    if (/supra/.test(txt) || rc === 'cond-supraerupted') return 'ui-tooth-supraerupted';
+    if (rc === 'cond-caries' || /caries|decay/.test(txt)) return 'ui-tooth-caries';
+    if (rc === 'cond-fracture' || /fracture/.test(txt)) return 'ui-tooth-fracture';
+    if (rc === 'cond-missing' || /missing/.test(txt)) return 'ui-tooth-missing';
+    if (rc === 'cond-impacted' || /impacted/.test(txt)) return 'ui-tooth-impacted';
+    if (rc === 'cond-rct' || /rct|root\s*canal/.test(txt)) return 'ui-tooth-rct';
+    if (rc === 'cond-crown' || rc === 'cond-implant' || /crown|implant/.test(txt)) return 'ui-tooth-crown';
+    if (rc === 'cond-filled' || /abrasion|attrition|fill/.test(txt)) return 'ui-tooth-dentin';
+    return 'ui-tooth-caries';
+  }
+
+  function buildChartForMode(mode) {
+    var adultEl = document.getElementById('desktopDentalChart');
+    var pedEl = document.getElementById('desktopPediatricChart');
+    var bothEl = document.getElementById('desktopBothDentalChart');
+    if (adultEl) adultEl.innerHTML = mode === 'adult' ? (renderToothRow(ADULT_UPPER, 'upper', 'normal', 't-') + renderToothRow(ADULT_LOWER, 'lower', 'normal', 't-')) : '';
+    if (pedEl) pedEl.innerHTML = mode === 'pediatric' ? (renderToothRow(PED_UPPER, 'upper', 'normal/pediatric', 'ped-') + renderToothRow(PED_LOWER, 'lower', 'normal/pediatric', 'ped-')) : '';
+    if (bothEl) {
+      bothEl.innerHTML = mode === 'both'
+        ? (renderToothRow(ADULT_UPPER, 'upper', 'normal', 'ba-') +
+           renderToothRow(PED_UPPER, 'upper', 'normal/pediatric', 'bp-') +
+           renderToothRow(PED_LOWER, 'lower', 'normal/pediatric', 'bp-') +
+           renderToothRow(ADULT_LOWER, 'lower', 'normal', 'ba-'))
+        : '';
+    }
+  }
+
+  function applyChartedHighlights(chartedEntries) {
+    var focusWrap = document.getElementById('dcChartFocusWrap');
+    qsa('.tooth', focusWrap).forEach(function (el) {
+      ALL_COND_CLASSES.forEach(function (cls) { el.classList.remove(cls); });
+    });
+    (chartedEntries || []).forEach(function (entry) {
+      var toothNum = typeof entry === 'string' ? entry : (entry && entry.tooth);
+      var condCls = typeof entry === 'string' ? '' : (entry && entry.condCls);
+      if (!toothNum) return;
+      qsa('.tooth[data-tooth="' + toothNum + '"]', focusWrap).forEach(function (tile) {
+        tile.classList.add('ui-tooth-has-condition');
+        if (condCls) tile.classList.add(condCls);
+      });
+    });
+  }
+
+  function getSelectedTeeth() {
+    var host = activeChartEl();
+    if (!host) return [];
+    var seen = {};
+    var out = [];
+    qsa('.tooth.selected', host).forEach(function (el) {
+      var t = el.getAttribute('data-tooth');
+      if (t && !seen[t]) { seen[t] = true; out.push(t); }
+    });
+    return out;
+  }
+
+  function updateSelectedBadge() {
+    var badge = document.getElementById('dcSelectedTeethBadge');
+    var stickyCnt = document.getElementById('dcStickySelCount');
+    var selected = getSelectedTeeth();
+    if (stickyCnt) stickyCnt.textContent = selected.length + ' sel:';
+    if (!badge) return;
+    if (!selected.length) {
+      badge.textContent = '0 teeth selected';
+      return;
+    }
+    if (window.pulseWasm && typeof window.pulseWasm.summarizeTeethMask === 'function') {
+      var sum = window.pulseWasm.summarizeTeethMask(selected);
+      var parts = [];
+      if (sum.upper) parts.push(sum.upper + ' upper');
+      if (sum.lower) parts.push(sum.lower + ' lower');
+      badge.textContent = selected.length + ' selected' + (parts.length ? ' (' + parts.join(', ') + ')' : '') + ': ' + selected.join(', ');
+    } else {
+      badge.textContent = selected.length + ' selected: ' + selected.join(', ');
+    }
+  }
+
+  function updateChartedBadge() {
+    var cBadge = document.getElementById('dcChartedSummaryBadge');
+    if (!cBadge) return;
+    var teethList = lastChartedEntries.map(function (e) { return e.tooth; });
+    if (window.pulseWasm && typeof window.pulseWasm.summarizeTeethMask === 'function' && teethList.length) {
+      var s = window.pulseWasm.summarizeTeethMask(teethList);
+      cBadge.textContent = s.total + ' charted (' + s.upper + 'U / ' + s.lower + 'L)';
+    } else {
+      cBadge.textContent = teethList.length ? (teethList.length + ' entries') : '0 charted';
+    }
+  }
+
+  function refreshDentalConditionsTable() {
+    var pid = (document.getElementById('patientID') || {}).value || '';
+    if (!pid) return;
+    fetch('/dental/getdentalconditions?patientID=' + encodeURIComponent(pid) + '&_ts=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.text(); })
+      .then(function (html) {
+        var wrap = document.getElementById('detailConditionsWrap');
+        if (wrap) wrap.innerHTML = html;
+
+        var chartedEntries = [];
+        if (wrap) {
+          qsa('tbody tr', wrap).forEach(function (tr) {
+            var dataTooth = tr.getAttribute('data-tooth') || '';
+            var dataCondCls = tr.getAttribute('data-cond-cls') || '';
+            var cells = tr.querySelectorAll('td');
+            var toothText = dataTooth || (cells[0] ? cells[0].textContent : '');
+            var condText = cells[1] ? cells[1].textContent : '';
+            var resolvedCls = resolveConditionCssClass(dataCondCls, condText);
+            var matches = String(toothText || '').match(/\d{2}/g) || [];
+            matches.forEach(function (t) {
+              chartedEntries.push({ tooth: t, condCls: resolvedCls });
+            });
+          });
+        }
+        lastChartedEntries = chartedEntries;
+        applyChartedHighlights(chartedEntries);
+        updateChartedBadge();
+      }).catch(function () {});
+  }
+
+  function clearChartAlert() {
+    var alertEl = document.getElementById('dcChartAlert');
+    var wrap = document.getElementById('dcChartFocusWrap');
+    if (alertEl) { alertEl.classList.add('d-none'); alertEl.textContent = ''; }
+    if (wrap) wrap.classList.remove('border-danger');
+  }
+
+  function wireOdontogram() {
+    var initMode = (document.getElementById('selectChart') || {}).value || 'adult';
+    buildChartForMode(initMode);
+    updateSelectedBadge();
+    refreshDentalConditionsTable();
+    if (window.pulseWasm && window.pulseWasm.ready) {
+      window.pulseWasm.ready.then(function () {
+        updateSelectedBadge();
+        updateChartedBadge();
+      });
+    }
+
+    var selChart = document.getElementById('dcChartTypeSelect');
+    if (selChart) {
+      selChart.addEventListener('change', function () {
+        var mode = selChart.value || 'adult';
+        var hid = document.getElementById('selectChart');
+        if (hid) hid.value = mode;
+        buildChartForMode(mode);
+        document.getElementById('desktopDentalChart').classList.toggle('d-none', mode !== 'adult');
+        document.getElementById('desktopPediatricChart').classList.toggle('d-none', mode !== 'pediatric');
+        document.getElementById('desktopBothDentalChart').classList.toggle('d-none', mode !== 'both');
+        applyChartedHighlights(lastChartedEntries);
+        updateSelectedBadge();
+      });
+    }
+
+    var quadToggle = document.getElementById('dcQuadrantToggleBtn');
+    var focusWrap = document.getElementById('dcChartFocusWrap');
+    if (quadToggle && focusWrap) {
+      quadToggle.addEventListener('click', function () {
+        var isGrid = focusWrap.classList.toggle('ui-dc-quadrant-mode');
+        quadToggle.setAttribute('aria-pressed', isGrid ? 'true' : 'false');
+        quadToggle.innerHTML = isGrid
+          ? '<i class="fas fa-th mr-1" aria-hidden="true"></i>2x8 Grid'
+          : '<i class="fas fa-arrows-alt-h mr-1" aria-hidden="true"></i>Scroll Arch';
+      });
+    }
+
+    var quickExamForm = document.getElementById('dcQuickExamForm');
+    var examDirty = false;
+    var examSaveTimer = null;
+    var examSaveInFlight = null;
+
+    function autoGrowExamTextarea(ta) {
+      if (!ta) return;
+      ta.style.height = 'auto';
+      ta.style.height = Math.max(44, Math.min(220, ta.scrollHeight)) + 'px';
+    }
+
+    function saveExamNotesNow(opts) {
+      var isManual = Boolean(opts && opts.manual);
+      var pid = (document.getElementById('patientID') || {}).value || '';
+      if (!pid) return Promise.resolve(false);
+      if (examSaveTimer) { clearTimeout(examSaveTimer); examSaveTimer = null; }
+      var sb = document.getElementById('dcSaveExamBtn');
+      var fb = document.getElementById('dcExamFeedback');
+      var cc = ((document.getElementById('dcExamComplaint') || {}).value || '').trim();
+      var oe = ((document.getElementById('dcExamFindings') || {}).value || '').trim();
+      var dx = ((document.getElementById('dcExamDiagnosis') || {}).value || '').trim();
+      var tp = ((document.getElementById('dcExamPlan') || {}).value || '').trim();
+      if (!cc && !oe && !dx && !tp) {
+        examDirty = false;
+        if (isManual && fb) { fb.className = 'small text-danger'; fb.textContent = 'Enter at least one examination field before saving.'; }
+        return Promise.resolve(false);
+      }
+      if (fb) { fb.className = 'small text-muted'; fb.textContent = 'Saving...'; }
+      if (sb) sb.disabled = true;
+      examDirty = false;
+      var req = fetch('/patient/getclinicalexamination', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({
+          patientId: pid,
+          chiefComplaint: cc,
+          oralExam: oe,
+          diagnosis: dx,
+          treatmentPlan: tp
+        })
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, data: d }; });
+      }).then(function (wrap) {
+        if (!wrap.ok || (wrap.data && wrap.data.ok === false)) {
+          throw new Error((wrap.data && wrap.data.error) || 'Could not save examination notes.');
+        }
+        if (fb) { fb.className = 'small text-success font-weight-bold'; fb.textContent = 'Saved'; }
+        if (window.dentagramSync) window.dentagramSync.notify('clinical');
+        if (isManual && window.uiNotify) window.uiNotify('Clinical exam notes saved.', 'success');
+        return true;
+      }).catch(function (err) {
+        examDirty = true;
+        if (fb) { fb.className = 'small text-danger'; fb.textContent = (err && err.message) || 'Could not save examination notes.'; }
+        return false;
+      }).finally(function () {
+        if (sb) sb.disabled = false;
+        examSaveInFlight = null;
+      });
+      examSaveInFlight = req;
+      return req;
+    }
+
+    window.dcFlushExamIfDirty = function () {
+      if (examSaveTimer) { clearTimeout(examSaveTimer); examSaveTimer = null; }
+      if (examSaveInFlight) return examSaveInFlight;
+      if (examDirty) return saveExamNotesNow({ manual: false });
+      return Promise.resolve(true);
+    };
+
+    if (quickExamForm) {
+      qsa('.ui-dc-exam-textarea', quickExamForm).forEach(function (ta) {
+        autoGrowExamTextarea(ta);
+        ta.addEventListener('input', function () {
+          autoGrowExamTextarea(ta);
+          examDirty = true;
+          var fb = document.getElementById('dcExamFeedback');
+          if (fb) { fb.className = 'small text-muted'; fb.textContent = 'Unsaved changes...'; }
+          if (examSaveTimer) clearTimeout(examSaveTimer);
+          examSaveTimer = setTimeout(function () { saveExamNotesNow({ manual: false }); }, 800);
+        });
+        ta.addEventListener('blur', function () {
+          if (examDirty) saveExamNotesNow({ manual: false });
+        });
+      });
+      quickExamForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        saveExamNotesNow({ manual: true });
+      });
+    }
+
+    var condWrap = document.getElementById('detailConditionsWrap');
+    if (condWrap) {
+      condWrap.addEventListener('click', function (e) {
+        var delBtn = e.target && e.target.closest ? e.target.closest('.js-cond-delete') : null;
+        if (!delBtn || delBtn.disabled) return;
+        var condId = delBtn.getAttribute('data-cond-id') || (delBtn.closest('tr') && delBtn.closest('tr').getAttribute('data-cond-id')) || '';
+        var pid = (document.getElementById('patientID') || {}).value || '';
+        if (!condId || !pid) return;
+        var doDel = function () {
+          delBtn.disabled = true;
+          fetch('/dental/deletecondition', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            credentials: 'same-origin',
+            cache: 'no-store',
+            body: JSON.stringify({ id: condId, patientId: pid })
+          }).then(function (r) {
+            return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, data: d }; });
+          }).then(function (wrap) {
+            if (!wrap.ok || (wrap.data && wrap.data.ok === false)) {
+              throw new Error((wrap.data && wrap.data.error) || 'Could not delete condition.');
+            }
+            refreshDentalConditionsTable();
+            if (window.dentagramSync) window.dentagramSync.notify('clinical');
+            if (window.uiNotify) window.uiNotify('Dental condition removed.', 'success');
+          }).catch(function (err) {
+            delBtn.disabled = false;
+            if (window.uiNotify) window.uiNotify((err && err.message) || 'Could not delete condition.', 'error');
+          });
+        };
+        if (typeof window.uiConfirm === 'function') {
+          window.uiConfirm({
+            title: 'Delete Dental Condition',
+            message: 'Remove this charted condition from the patient record?',
+            confirmLabel: 'Delete',
+            danger: true
+          }).then(function (ok) { if (ok) doDel(); });
+        } else { doDel(); }
+      });
+    }
+
+    if (focusWrap) {
+      focusWrap.addEventListener('click', function (e) {
+        var tile = e.target && e.target.closest ? e.target.closest('.tooth') : null;
+        if (!tile) return;
+        clearChartAlert();
+        var on = tile.classList.toggle('selected');
+        tile.setAttribute('aria-pressed', on ? 'true' : 'false');
+        updateSelectedBadge();
+      });
+      focusWrap.addEventListener('keydown', function (e) {
+        var host = activeChartEl();
+        var teeth = qsa('.tooth', host);
+        var idx = teeth.indexOf(document.activeElement);
+        if (idx === -1) return;
+        if (e.key === 'ArrowRight' && idx + 1 < teeth.length) { e.preventDefault(); teeth[idx + 1].focus(); }
+        else if (e.key === 'ArrowLeft' && idx - 1 >= 0) { e.preventDefault(); teeth[idx - 1].focus(); }
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          var half = Math.floor(teeth.length / 2);
+          var nextIdx = e.key === 'ArrowDown' ? idx + half : idx - half;
+          if (nextIdx >= 0 && nextIdx < teeth.length) { e.preventDefault(); teeth[nextIdx].focus(); }
+        }
+      });
+    }
+
+    document.getElementById('selectAll').addEventListener('click', function () {
+      clearChartAlert();
+      qsa('.tooth', activeChartEl()).forEach(function (el) { el.classList.add('selected'); el.setAttribute('aria-pressed', 'true'); });
+      updateSelectedBadge();
+    });
+
+    document.getElementById('clearSelection').addEventListener('click', function () {
+      qsa('.tooth', document.getElementById('dcChartFocusWrap')).forEach(function (el) { el.classList.remove('selected'); el.setAttribute('aria-pressed', 'false'); });
+      updateSelectedBadge();
+    });
+
+    function handleConditionActionClick(e) {
+      var btn = e.target && e.target.closest ? e.target.closest('.action') : null;
+      if (!btn) return;
+      var cid = btn.getAttribute('data-condition-id') || '1';
+      var pid = (document.getElementById('patientID') || {}).value || '';
+      var selected = getSelectedTeeth();
+
+      function submitCondition() {
+        fetch('/dental/patientdentaldetailconditions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            CreateDateTime: (document.getElementById('consultationDate') || {}).value || '',
+            consultationID: (document.getElementById('consultationID') || {}).value || '',
+            patientID: pid,
+            dentalConditionID: cid,
+            teethNumbers: selected.join(',')
+          })
+        }).then(function () {
+          qsa('.tooth', document.getElementById('dcChartFocusWrap')).forEach(function (el) { el.classList.remove('selected'); el.setAttribute('aria-pressed', 'false'); });
+          updateSelectedBadge();
+          refreshDentalConditionsTable();
+          var condLabel = (btn.textContent || '').trim() || 'Condition';
+          if (cid !== '0' && typeof window.showToast === 'function') {
+            window.showToast(condLabel + ' applied to tooth ' + selected.join(', ') + '.', {
+              variant: 'success',
+              actionLabel: 'Undo',
+              durationMs: 6000,
+              onAction: function () {
+                fetch('/dental/patientdentaldetailconditions', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'same-origin',
+                  body: JSON.stringify({
+                    CreateDateTime: (document.getElementById('consultationDate') || {}).value || '',
+                    consultationID: (document.getElementById('consultationID') || {}).value || '',
+                    patientID: pid,
+                    dentalConditionID: '0',
+                    teethNumbers: selected.join(',')
+                  })
+                }).then(function () { refreshDentalConditionsTable(); }).catch(function () {});
+              }
+            });
+          } else if (window.uiNotify) {
+            window.uiNotify(cid === '0' ? 'Dental conditions cleared.' : 'Condition recorded on tooth ' + selected.join(', ') + '.', 'success');
+          }
+        }).catch(function () {
+          if (window.uiNotify) window.uiNotify('Could not save dental condition.', 'error');
+        });
+      }
+
+      if (cid === '0') {
+        if (typeof window.uiConfirm === 'function') {
+          window.uiConfirm({
+            title: 'Remove All Dental Conditions',
+            message: 'Remove all charted dental conditions for this patient? This action cannot be undone.',
+            confirmLabel: 'Remove All',
+            danger: true
+          }).then(function (ok) { if (ok) submitCondition(); });
+        } else { submitCondition(); }
+        return;
+      }
+
+      if (!selected.length) {
+        var alertEl = document.getElementById('dcChartAlert');
+        var msg = 'Select at least one tooth on the odontogram before applying a condition.';
+        if (alertEl) { alertEl.textContent = msg; alertEl.classList.remove('d-none'); }
+        if (focusWrap) focusWrap.classList.add('border-danger');
+        var firstTooth = activeChartEl() && activeChartEl().querySelector('.tooth');
+        if (firstTooth) firstTooth.focus();
+        if (window.uiNotify) window.uiNotify(msg, 'error');
+        return;
+      }
+
+      clearChartAlert();
+      submitCondition();
+    }
+
+    document.getElementById('diseasebutton').addEventListener('click', handleConditionActionClick);
+    var stickyBar = document.getElementById('dcMobileStickyCondBar');
+    if (stickyBar) stickyBar.addEventListener('click', handleConditionActionClick);
+
+    function openArchNotes(arch, opener) {
+      var pid = (document.getElementById('patientID') || {}).value || '';
+      var cid = (document.getElementById('consultationID') || {}).value || '';
+      var endpoint = arch === 'Lower' ? '/dental/patientdentalnoteslower' : '/dental/patientdentalnotesupper';
+      if (window.dcOpenClinicalDialog) {
+        window.dcOpenClinicalDialog(arch + ' Arch Teeth Notes', endpoint + '?patientID=' + encodeURIComponent(pid) + '&consultationID=' + encodeURIComponent(cid), opener, getSelectedTeeth().join(', '));
+      }
+    }
+
+    document.getElementById('teethNotesUpper').addEventListener('click', function (e) { openArchNotes('Upper', e.currentTarget); });
+    document.getElementById('teethNotesLower').addEventListener('click', function (e) { openArchNotes('Lower', e.currentTarget); });
+    document.getElementById('dcSaveAndContinue').addEventListener('click', function () {
+      Promise.resolve(typeof window.dcFlushExamIfDirty === 'function' ? window.dcFlushExamIfDirty() : null).then(function () {
+        var tab2 = document.getElementById('tab2');
+        if (tab2) { tab2.click(); tab2.focus(); }
+        if (window.uiNotify) window.uiNotify('Proceeding to Procedures.', 'success');
+      });
+    });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', wireOdontogram);
+  else wireOdontogram();
+})();
+</script>

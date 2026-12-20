@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Clinic Notes &amp; Support Log — Dentagram</title>
+  <link rel="shortcut icon" href="/Content/images/favicon.ico">
+  <link href="/Content/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+  <link href="/Content/assets/fontawesome-all.min.css" rel="stylesheet">
+  <style>
+    .diag-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: var(--ui-mint, #E0F0EE);
+      color: var(--ui-teal, #0B6466);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body class="skin-black">
+  <a class="ui-skip-link" href="#main-content">Skip to main content</a>
+  <!-- UI_CLINIC_CHROME:active=none -->
+
+  <main id="main-content" role="main" class="content-wrapper">
+    <div class="container-fluid px-0">
+      <div class="mb-3">
+        <h1 class="h4 m-0" style="font-weight:700;color:var(--ui-ink);">Clinic Notes &amp; Support Log</h1>
+        <p class="small text-muted m-0">Record operational notes, equipment maintenance reminders, or clinic issues &mdash; Cloud Synced (Isolated Clinic).</p>
+      </div>
+
+      <div class="row">
+        <!-- Log Form -->
+        <div class="col-lg-7 col-md-12 mb-3">
+          <div class="card p-4 h-100">
+            <h2 class="h6 mb-3 pb-2 border-bottom" style="font-weight:600;">Log a Clinic Note or Issue</h2>
+            <div id="supportFeedback" class="mb-3" style="display:none;" role="status" aria-live="polite"></div>
+            <form id="supportLogForm" novalidate>
+              <div class="form-row">
+                <div class="form-group col-sm-6 mb-2">
+                  <label for="supportName" class="small font-weight-bold mb-1">Staff Member</label>
+                  <input id="supportName" name="name" type="text" class="form-control form-control-sm" value="" placeholder="Doctor or staff name" required>
+                </div>
+                <div class="form-group col-sm-6 mb-2">
+                  <label for="supportEmail" class="small font-weight-bold mb-1">Clinic Email</label>
+                  <input id="supportEmail" name="email" type="email" class="form-control form-control-sm" value="" placeholder="clinic@example.com">
+                </div>
+              </div>
+              <div class="form-group mb-2">
+                <label for="supportSubject" class="small font-weight-bold mb-1">Subject</label>
+                <input id="supportSubject" name="subject" type="text" class="form-control form-control-sm" placeholder="e.g. Autoclave servicing, Printer note" required>
+              </div>
+              <div class="form-group mb-3">
+                <label for="supportMessage" class="small font-weight-bold mb-1">Details</label>
+                <textarea id="supportMessage" name="message" rows="4" class="form-control form-control-sm" placeholder="Describe the operational note, follow-up action, or technical issue..." required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">Save Clinic Note</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Clinic Diagnostics Summary -->
+        <div class="col-lg-5 col-md-12 mb-3">
+          <div class="card p-4 h-100">
+            <h2 class="h6 mb-3 pb-2 border-bottom" style="font-weight:600;">Clinic Workspace Diagnostics</h2>
+            <div class="d-flex align-items-start mb-3" style="gap:12px;">
+              <span class="diag-icon" aria-hidden="true"><i class="fas fa-shield-alt"></i></span>
+              <div>
+                <div style="font-weight:600;font-size:14px;color:var(--ui-ink);">Cloud Synced (Isolated Clinic)</div>
+                <div class="small text-muted">Patient records, notes, and schedules are stored privately in your isolated clinic cloud workspace.</div>
+              </div>
+            </div>
+            <div class="d-flex align-items-start mb-3" style="gap:12px;">
+              <span class="diag-icon" aria-hidden="true"><i class="fas fa-database"></i></span>
+              <div>
+                <div style="font-weight:600;font-size:14px;color:var(--ui-ink);">Active Clinic Record Counts</div>
+                <div id="diagCountsText" class="small text-muted tabular-nums">Checking clinic records&hellip;</div>
+              </div>
+            </div>
+            <div class="d-flex align-items-start mb-4" style="gap:12px;">
+              <span class="diag-icon" aria-hidden="true"><i class="fas fa-map-marker-alt"></i></span>
+              <div>
+                <div style="font-weight:600;font-size:14px;color:var(--ui-ink);">Clinic Branches</div>
+                <div id="diagBranchesText" class="small text-muted">Main Clinic</div>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap pt-2 border-top" style="gap:8px;">
+              <a href="/home/profileview" class="btn btn-sm btn-outline-secondary">Backup &amp; Restore</a>
+              <a href="/home/faq" class="btn btn-sm btn-outline-secondary">View Clinic FAQ</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Saved Ticket History -->
+      <div class="card p-4">
+        <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom">
+          <h2 class="h6 m-0" style="font-weight:600;">Saved Clinic Notes &amp; Issue History</h2>
+          <span id="ticketCountBadge" class="badge ui-badge ui-badge-teal tabular-nums">0 entries</span>
+        </div>
+
+        <div id="ticketEmptyState" class="ui-empty-state" style="display:none;">
+          <p class="ui-empty-state-title mb-1">No clinic notes or issues logged yet</p>
+          <p class="ui-empty-state-desc mb-0">Entries submitted above are cloud synced to your isolated clinic workspace and appear here immediately.</p>
+        </div>
+
+        <div id="ticketTableWrap" class="table-responsive" tabindex="0" aria-label="Saved clinic notes and issues table">
+          <table class="table table-sm table-bordered mb-0 ui-responsive-cards">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Staff</th>
+                <th>Subject</th>
+                <th>Details</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="ticketHistoryBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+          return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+        });
+      }
+
+      function renderTickets(tickets) {
+        var list = Array.isArray(tickets) ? tickets : [];
+        document.getElementById('ticketCountBadge').textContent = list.length + (list.length === 1 ? ' entry' : ' entries');
+        var emptyEl = document.getElementById('ticketEmptyState');
+        var wrapEl = document.getElementById('ticketTableWrap');
+        var tbody = document.getElementById('ticketHistoryBody');
+        if (!list.length) {
+          emptyEl.style.display = 'flex';
+          wrapEl.style.display = 'none';
+          tbody.innerHTML = '';
+          return;
+        }
+        emptyEl.style.display = 'none';
+        wrapEl.style.display = 'block';
+        tbody.innerHTML = list.map(function (t) {
+          return '<tr>' +
+            '<td data-label="Date" class="tabular-nums">' + esc(t.date) + '</td>' +
+            '<td data-label="Staff">' + esc(t.name) + '</td>' +
+            '<td data-label="Subject"><strong>' + esc(t.subject) + '</strong></td>' +
+            '<td data-label="Details">' + esc(t.message) + '</td>' +
+            '<td data-label="Status"><span class="ui-status ui-status-confirmed">' + esc(t.status === 'Logged Locally' ? 'Cloud Synced' : (t.status || 'Cloud Synced')) + '</span></td>' +
+            '</tr>';
+        }).join('');
+      }
+
+      function hydrate(force) {
+        var countsEl = document.getElementById('diagCountsText');
+        fetch('/api/dashboard/kpis?_ts=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (k) {
+            if (k && countsEl) {
+              var pCount = Number(k.totalPatients || k.patients || 0);
+              var aCount = Number(k.totalAppointments || k.todayAppointments || k.appointments || 0);
+              var lCount = Number(k.pendingLabOrders || k.labOrders || 0);
+              countsEl.textContent =
+                pCount + (pCount === 1 ? ' patient' : ' patients') + ' \u00B7 ' +
+                aCount + (aCount === 1 ? ' appointment' : ' appointments') + ' \u00B7 ' +
+                lCount + (lCount === 1 ? ' lab order' : ' lab orders');
+            }
+          })
+          .catch(function () {});
+
+        fetch('/api/local-store?_ts=' + Date.now(), { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (p) {
+            if (!p) {
+              if (countsEl && /checking/i.test(countsEl.textContent || '')) {
+                countsEl.textContent = '0 patients \u00B7 0 appointments \u00B7 0 lab orders';
+              }
+              return;
+            }
+            var c = p.counts || {};
+            var pCount = Number(c.patients || 0);
+            var aCount = Number(c.appointments || 0);
+            var lCount = Number(c.labOrders || 0);
+            var vCount = p.state && p.state.videos ? p.state.videos.length : 0;
+            if (countsEl) {
+              countsEl.textContent =
+                pCount + (pCount === 1 ? ' patient' : ' patients') + ' \u00B7 ' +
+                aCount + (aCount === 1 ? ' appointment' : ' appointments') + ' \u00B7 ' +
+                lCount + (lCount === 1 ? ' lab order' : ' lab orders') + ' \u00B7 ' +
+                vCount + (vCount === 1 ? ' education topic' : ' education topics');
+            }
+            if (p.state && p.state.doctor && Array.isArray(p.state.doctor.locations) && p.state.doctor.locations.length) {
+              var brEl = document.getElementById('diagBranchesText');
+              if (brEl) brEl.textContent = p.state.doctor.locations.map(function (loc) { return loc.name || loc; }).filter(Boolean).join(', ');
+            }
+            renderTickets(p.state && p.state.supportTickets);
+          })
+          .catch(function () {
+            if (countsEl && /checking/i.test(countsEl.textContent || '')) {
+              countsEl.textContent = 'Unable to load clinic summary right now.';
+            }
+          });
+      }
+
+      document.getElementById('supportLogForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var subEl = document.getElementById('supportSubject');
+        var msgEl = document.getElementById('supportMessage');
+        var fb = document.getElementById('supportFeedback');
+        var subject = subEl.value.trim();
+        var message = msgEl.value.trim();
+        subEl.classList.remove('is-invalid');
+        msgEl.classList.remove('is-invalid');
+        if (!subject || !message) {
+          if (!subject) subEl.classList.add('is-invalid');
+          if (!message) msgEl.classList.add('is-invalid');
+          fb.className = 'ui-alert ui-alert-error mb-3';
+          fb.setAttribute('role', 'alert');
+          fb.textContent = !subject && !message
+            ? 'Please enter both a Subject and Details before saving.'
+            : (!subject ? 'Please enter a Subject for this clinic log entry.' : 'Please enter Details describing the note or issue.');
+          fb.style.display = 'block';
+          (!subject ? subEl : msgEl).focus();
+          return;
+        }
+        fb.style.display = 'none';
+        fb.setAttribute('role', 'status');
+        fetch('/home/submitsupport', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            name: document.getElementById('supportName').value.trim(),
+            email: document.getElementById('supportEmail').value.trim(),
+            subject: subject,
+            message: message
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (res) {
+            if (res && res.ok) {
+              document.getElementById('supportSubject').value = '';
+              document.getElementById('supportMessage').value = '';
+              var fb = document.getElementById('supportFeedback');
+              fb.className = 'ui-alert ui-alert-success mb-3';
+              fb.textContent = 'Note saved to your isolated clinic log under ID ' + res.ticket.id + '.';
+              fb.style.display = 'block';
+              hydrate(true);
+              if (window.uiNotify) window.uiNotify('Clinic note saved');
+            }
+          });
+      });
+
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { hydrate(); });
+      else hydrate();
+    })();
+  </script>
+</body>
+</html>

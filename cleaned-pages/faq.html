@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Clinic FAQ — Dentagram</title>
+  <link rel="shortcut icon" href="/Content/images/favicon.ico">
+  <link href="/Content/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+  <link href="/Content/assets/fontawesome-all.min.css" rel="stylesheet">
+  <style>
+    .faq-item {
+      background: var(--ui-surface, #FFFFFF);
+      border: 1px solid var(--ui-line, rgba(18, 33, 31, 0.12));
+      border-radius: 12px;
+      margin-bottom: 12px;
+      overflow: hidden;
+    }
+    .faq-item[open] {
+      border-color: var(--ui-teal-border, #B7D8D5);
+    }
+    .faq-summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px;
+      min-height: 52px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ui-ink, #12211F);
+      cursor: pointer;
+    }
+    .faq-summary::-webkit-details-marker {
+      display: none;
+    }
+    .faq-summary:hover {
+      background: var(--ui-mint-soft, #F0F7F6);
+      color: var(--ui-teal, #0B6466);
+    }
+    .faq-chevron {
+      color: var(--ui-teal, #0B6466);
+      transition: transform 160ms ease;
+      flex-shrink: 0;
+    }
+    .faq-item[open] .faq-chevron {
+      transform: rotate(180deg);
+    }
+    .faq-body {
+      padding: 0 20px 18px 20px;
+      border-top: 1px solid var(--ui-line, rgba(18, 33, 31, 0.08));
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--ui-ink-secondary, #2B3D3A);
+    }
+    .faq-steps-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ui-teal, #0B6466);
+      margin: 12px 0 6px 0;
+    }
+    .faq-steps-list {
+      margin: 0;
+      padding-left: 22px;
+    }
+    .faq-steps-list li {
+      margin-bottom: 4px;
+    }
+  </style>
+</head>
+<body class="skin-black">
+  <a class="ui-skip-link" href="#main-content">Skip to main content</a>
+  <!-- UI_CLINIC_CHROME:active=none -->
+
+  <main id="main-content" role="main" class="content-wrapper">
+    <div class="container-fluid px-0" style="max-width:960px;margin:0 auto;">
+      <div class="card p-4 mb-3">
+        <h1 class="h4 mb-2" style="font-weight:700;color:var(--ui-ink);">Clinic Workspace Guide &amp; FAQ</h1>
+        <p class="small text-muted mb-3">Step-by-step operating instructions for scheduling, charting, lab tracking, billing, upcoming SMS/WhatsApp messaging, and clinic data backups in Dentagram.</p>
+        <div class="d-flex flex-wrap align-items-center" style="gap:8px;">
+          <label for="faqSearchInput" class="sr-only">Search FAQ</label>
+          <input id="faqSearchInput" type="search" class="form-control form-control-sm" style="max-width:360px;" placeholder="Search help topics (billing, lab, Rx)...">
+          <span id="faqMatchCount" class="small text-muted tabular-nums">6 topics</span>
+        </div>
+      </div>
+
+      <details class="faq-item" open>
+        <summary class="faq-summary">
+          <span>1. How do I register a new patient and book an appointment?</span>
+          <i class="fas fa-chevron-down faq-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="faq-body">
+          <p class="mt-3 mb-2">New patients can be registered from anywhere in Dentagram using the unified <strong>+ New Patient</strong> button in the top bar.</p>
+          <p class="faq-steps-title">Steps to follow:</p>
+          <ol class="faq-steps-list">
+            <li>Click <strong>+ New Patient</strong> in the top bar (or from Patients / Book Appointment / Laboratory) and enter the patient&rsquo;s name, mobile number, gender, and medical alerts.</li>
+            <li>Click <strong>Save &amp; Open Chart</strong>, <strong>Save &amp; Book</strong>, or <strong>Save &amp; Close</strong>.</li>
+            <li>Click any open time slot on the Dashboard or Calendar to book or reschedule appointments.</li>
+          </ol>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary class="faq-summary">
+          <span>2. How do I chart teeth, procedures, and prescriptions during a consultation?</span>
+          <i class="fas fa-chevron-down faq-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="faq-body">
+          <p class="mt-3 mb-2">Every consultation record is strictly scoped to the selected patient so clinical findings never cross between charts.</p>
+          <p class="faq-steps-title">Steps to follow:</p>
+          <ol class="faq-steps-list">
+            <li>Search for the patient using <strong>Ctrl+K</strong> or open their card from <strong>Appointments</strong>.</li>
+            <li>Click <strong>Start Consultation</strong> to open the 32-tooth permanent / 20-tooth deciduous odontogram.</li>
+            <li>Select teeth, assign a clinical condition, add procedures with clinic fees, and add prescriptions under the corresponding tabs.</li>
+            <li>Open <strong>Preview &amp; Print</strong> to generate a clean chairside summary for the patient.</li>
+          </ol>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary class="faq-summary">
+          <span>3. How do I track dental laboratory orders and update statuses?</span>
+          <i class="fas fa-chevron-down faq-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="faq-body">
+          <p class="mt-3 mb-2">The Laboratory module tracks crown, bridge, denture, and splint orders across all partner dental labs.</p>
+          <p class="faq-steps-title">Steps to follow:</p>
+          <ol class="faq-steps-list">
+            <li>Navigate to <strong>Laboratory</strong> from the left navigation rail.</li>
+            <li>Click <strong>+ Add Lab Order</strong> to create a new case linked to a patient and lab partner.</li>
+            <li>Change the status dropdown directly in the order row (<strong>New &rarr; Pending &rarr; Received &rarr; Delivered</strong>); changes are cloud synced automatically to your isolated clinic workspace.</li>
+          </ol>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary class="faq-summary">
+          <span>4. How do I use the Patient Education Library to educate patients chairside?</span>
+          <i class="fas fa-chevron-down faq-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="faq-body">
+          <p class="mt-3 mb-2">The Patient Education Library helps clinicians explain procedures clearly using visual chairside guides and structured talking points.</p>
+          <p class="faq-steps-title">Steps to follow:</p>
+          <ol class="faq-steps-list">
+            <li>Open <strong>Patient Guides</strong> from the navigation rail and filter by category or keyword.</li>
+            <li>Click any topic card to open the chairside guide modal with visual illustrations and key talking points.</li>
+            <li>Use <strong>+ Add Video Link</strong> or <strong>Edit Link</strong> to attach your clinic&rsquo;s own hosted video URLs whenever ready.</li>
+          </ol>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary class="faq-summary">
+          <span>5. How do I export patient reports and clinic backups?</span>
+          <i class="fas fa-chevron-down faq-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="faq-body">
+          <p class="mt-3 mb-2">All clinic data is Cloud Synced (Isolated Clinic) and can be exported as CSV or JSON snapshots at any time.</p>
+          <p class="faq-steps-title">Steps to follow:</p>
+          <ol class="faq-steps-list">
+            <li>For filtered spreadsheets, open <strong>Reports</strong>, select a module (Patient, Appointments, Billing, or Lab Orders), and click <strong>Export CSV</strong>.</li>
+            <li>For a full clinic backup, open <strong>Account &amp; Backup</strong> and click <strong>Export Clinic Backup (JSON)</strong>.</li>
+            <li>To restore a previous snapshot, use <strong>Import Clinic Backup (JSON)</strong> on the same screen.</li>
+          </ol>
+        </div>
+      </details>
+
+      <details class="faq-item">
+        <summary class="faq-summary">
+          <span>6. How do I send patient reminders via WhatsApp Web and preview upcoming SMS campaigns?</span>
+          <i class="fas fa-chevron-down faq-chevron" aria-hidden="true"></i>
+        </summary>
+        <div class="faq-body">
+          <p class="mt-3 mb-2">Patient Connect lets you filter clinic audiences by registration date, gender, age, group, condition, or branch and launch 1-click WhatsApp Web recalls immediately.</p>
+          <p class="faq-steps-title">Steps to follow:</p>
+          <ol class="faq-steps-list">
+            <li>Open <strong>Patient Connect</strong> and adjust the audience filters on the left panel.</li>
+            <li>Compose your reminder message using the <strong>+ Insert Patient Name</strong> chip and verify the live preview.</li>
+            <li>Click <strong>WhatsApp &lt;Patient&gt;</strong> to open a pre-filled WhatsApp message for that patient immediately.</li>
+          </ol>
+        </div>
+      </details>
+
+      <div id="faqEmptyMsg" class="card p-4 text-center text-muted small mb-3" style="display:none;">No help topics match your search. Try another keyword.</div>
+      <div class="card p-3 mt-3 d-flex flex-wrap justify-content-between align-items-center" style="gap:10px;">
+        <div class="small text-muted">Need to record an internal clinic note or equipment maintenance reminder?</div>
+        <a href="/home/support" class="btn btn-sm btn-outline-secondary">Open Clinic Notes &amp; Issue Log</a>
+      </div>
+    </div>
+  </main>
+  <script>
+    (function () {
+      var input = document.getElementById('faqSearchInput');
+      var countEl = document.getElementById('faqMatchCount');
+      var emptyEl = document.getElementById('faqEmptyMsg');
+      var items = Array.prototype.slice.call(document.querySelectorAll('.faq-item'));
+      if (!input || !items.length) return;
+      input.addEventListener('input', function () {
+        var q = String(input.value || '').trim().toLowerCase();
+        var shown = 0;
+        items.forEach(function (el) {
+          var match = !q || el.textContent.toLowerCase().indexOf(q) !== -1;
+          el.style.display = match ? '' : 'none';
+          if (match) {
+            shown += 1;
+            if (q) el.open = true;
+          }
+        });
+        if (countEl) countEl.textContent = shown + (shown === 1 ? ' topic' : ' topics');
+        if (emptyEl) emptyEl.style.display = shown === 0 ? 'block' : 'none';
+      });
+    })();
+  </script>
+
+</body>
+</html>

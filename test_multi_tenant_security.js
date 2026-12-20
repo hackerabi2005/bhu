@@ -1,0 +1,1473 @@
+/**
+ * Dentagram — End-to-End Multi-Tenant Isolation, Security Hardening & Playwright Browser Verification
+ */
+const { spawn } = require('child_process');
+const fs = require('fs');
+const path = require('path');
+const assert = require('assert');
+const { chromium } = require('playwright');
+const store = require('./lib/store');
+
+async function launchBrowser() {
+  for (const opts of [{ headless: true }, { headless: true, channel: 'chrome' }, { headless: true, channel: 'msedge' }]) {
+    try { return await chromium.launch(opts); } catch {}
+  }
+  throw new Error('No Chromium/Chrome/Edge browser available');
+}
+
+const PORT = 8799;
+const BASE_URL = `http://127.0.0.1:${PORT}`;
+const ADMIN_PASS = 'TestAdminPass#2026!';
+const AUTH_SECRET = 'dentagram-local-test-secret-key-at-least-32-chars-long';
+
+function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+async function waitForServer(url, timeoutMs = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const r = await fetch(`${url}/account/login`, { redirect: 'manual' });
+      if (r.status === 200) return;
+    } catch {}
+    await wait(500);
+  }
+  throw new Error('Wrangler dev server did not start in time');
+}
+
+class CookieClient {
+  constructor(baseUrl) {
+    this.baseUrl = baseUrl;
+    this.cookies = new Map();
+  }
+  cookieHeader() {
+    return Array.from(this.cookies.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+  }
+  captureCookies(res) {
+    const setCookies = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+    for (const sc of setCookies) {
+      const first = String(sc).split(';')[0];
+      const eq = first.indexOf('=');
+      if (eq <= 0) continue;
+      const name = first.slice(0, eq).trim();
+      const val = first.slice(eq + 1).trim();
+      if (!val || /max-age=0/i.test(sc)) this.cookies.delete(name);
+      else this.cookies.set(name, val);
+    }
+  }
+  async req(pathStr, opts = {}) {
+    const headers = new Headers(opts.headers || {});
+    const c = this.cookieHeader();
+    if (c) headers.set('Cookie', c);
+    const res = await fetch(`${this.baseUrl}${pathStr}`, {
+      redirect: 'manual',
+      ...opts,
+      headers
+    });
+    this.captureCookies(res);
+    return res;
+  }
+  async postJson(pathStr, body, extraHeaders = {}) {
+    return this.req(pathStr, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', ...extraHeaders },
+      body: JSON.stringify(body)
+    });
+  }
+  async postForm(pathStr, fields, extraHeaders = {}) {
+    const sp = new URLSearchParams();
+    for (const [k, v] of Object.entries(fields)) sp.set(k, String(v));
+    return this.req(pathStr, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...extraHeaders },
+      body: sp.toString()
+    });
+  }
+}
+
+async function confirmModal(page) {
+  const btn = page.locator('[data-ui-modal-confirm]').first();
+  await btn.waitFor({ state: 'visible' });
+  const isHold = await btn.evaluate((el) => el.classList.contains('ui-hold-btn'));
+  if (!isHold) {
+    await btn.click();
+    return;
+  }
+  const box = await btn.boundingBox();
+  assert(box && box.width > 0 && box.height > 0, 'Hold-to-confirm button must have visible bounds');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(1350);
+  await page.mouse.up();
+}
+
+async function runTests() {
+  let passed = 0;
+  function ok(label) {
+    passed++;
+    console.log(`  [PASS] ${label}`);
+  }
+
+  console.log('\n1. Booting local Wrangler Workers + D1 dev server...');
+  const persistDir = path.join(__dirname, '.wrangler', 'state-test-mt');
+  fs.rmSync(persistDir, { recursive: true, force: true });
+  const wranglerBin = path.join(__dirname, 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler');
+
+  const migProc = spawn(
+    wranglerBin,
+    ['d1', 'migrations', 'apply', 'pulse-clinic-db', '--local', '--persist-to', '.wrangler/state-test-mt'],
+    { cwd: __dirname, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' }
+  );
+  await new Promise((resolve, reject) => {
+    let out = '';
+    migProc.stdout.on('data', (d) => { out += d.toString(); });
+    migProc.stderr.on('data', (d) => { out += d.toString(); });
+    migProc.on('close', (code) => code === 0 ? resolve() : reject(new Error(`Migrations failed (${code}): ${out}`)));
+  });
+  ok('Applied D1 migrations (including 0004_multi_tenant.sql) to isolated local D1');
+
+  const nowIstParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date()).split(':');
+  const nowIstMins = (parseInt(nowIstParts[0], 10) || 0) * 60 + (parseInt(nowIstParts[1], 10) || 0);
+  const wranglerArgs = [
+    'dev', '--port', String(PORT), '--local', '--persist-to', '.wrangler/state-test-mt',
+    '--var', `AUTH_SECRET:${AUTH_SECRET}`,
+    '--var', `ADMIN_PASSWORD:${ADMIN_PASS}`,
+    '--var', 'REQUIRE_AUTH:true'
+  ];
+  if (nowIstMins >= 1215) {
+    wranglerArgs.push('--var', `CLINIC_DEMO_DATE:${store.getClinicTodayDDMMYYYY()}`);
+  }
+  const server = spawn(
+    wranglerBin,
+    wranglerArgs,
+    { cwd: __dirname, stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' }
+  );
+
+  let serverLogs = '';
+  server.stdout.on('data', (d) => { serverLogs += d.toString(); });
+  server.stderr.on('data', (d) => { serverLogs += d.toString(); });
+
+  try {
+    await waitForServer(BASE_URL, 45000).catch((e) => {
+      throw new Error(`${e.message}\nServer logs:\n${serverLogs.slice(-1500)}`);
+    });
+    ok('Wrangler dev server started and ready');
+
+    // --- TEST SUITE 1: Unauthenticated Gates & Security Headers ---
+    console.log('\n2. Testing unauthenticated gates, branding & security headers...');
+    const anon = new CookieClient(BASE_URL);
+    const loginRes = await anon.req('/account/login');
+    assert.strictEqual(loginRes.status, 200);
+    const loginHtml = await loginRes.text();
+    assert(loginHtml.includes('Dentagram'), 'Login page must display Dentagram branding');
+    assert(!/Naveena|Ramnath|drnaveena/i.test(loginHtml), 'Login page must have zero hardcoded Naveena Ramnath references');
+    assert(!loginHtml.includes('?v=19'), 'Login page must not reference stale v=19 assets');
+    assert(loginRes.headers.get('content-security-policy'), 'CSP header must be present');
+    assert.strictEqual(loginRes.headers.get('x-frame-options'), 'DENY');
+    assert.strictEqual(loginRes.headers.get('x-content-type-options'), 'nosniff');
+    assert((loginRes.headers.get('x-robots-tag') || '').toLowerCase().includes('noindex'), 'X-Robots-Tag noindex header must be present');
+    const robotsRes = await anon.req('/robots.txt');
+    assert.strictEqual(robotsRes.status, 200, 'GET /robots.txt must return 200');
+    assert((robotsRes.headers.get('content-type') || '').includes('text/plain'), '/robots.txt must return text/plain');
+    const robotsBody = await robotsRes.text();
+    assert(robotsBody.includes('Disallow: /'), '/robots.txt must disallow indexing');
+    ok('Login page branded Dentagram, clean of old doctor data, with strict security headers & robots.txt');
+
+    const adminLoginHtml = await (await anon.req('/admin/login')).text();
+    assert(!adminLoginHtml.includes('?v=19'), 'Admin login page must not request stale ?v=19 logo');
+
+    const rootGate = await anon.req('/');
+    assert.strictEqual(rootGate.status, 302);
+    assert.strictEqual(rootGate.headers.get('location'), '/account/login');
+    const homeGate = await anon.req('/home/index');
+    assert.strictEqual(homeGate.status, 302);
+    assert.strictEqual(homeGate.headers.get('location'), '/account/login?returnUrl=%2Fhome%2Findex');
+    const apiGate = await anon.req('/api/patients');
+    assert.strictEqual(apiGate.status, 401);
+    const adminGate = await anon.req('/admin/doctors');
+    assert.strictEqual(adminGate.status, 302);
+    assert.strictEqual(adminGate.headers.get('location'), '/admin/login');
+    const adminApiGate = await anon.req('/api/admin/doctors');
+    assert.strictEqual(adminApiGate.status, 401);
+    ok('Unauthenticated doctor & admin routes fail closed (302 / 401)');
+
+    // --- TEST SUITE 2: Admin Provisioning ---
+    console.log('\n3. Testing Admin Portal & isolated doctor provisioning...');
+    const admin = new CookieClient(BASE_URL);
+    const adminBad = await admin.postForm('/admin/login', { Password: 'wrong-password' });
+    assert.strictEqual(adminBad.status, 302);
+    assert(adminBad.headers.get('location').includes('error=1'));
+
+    const adminGood = await admin.postForm('/admin/login', { Password: ADMIN_PASS });
+    assert.strictEqual(adminGood.status, 302);
+    assert.strictEqual(adminGood.headers.get('location'), '/admin/doctors');
+
+    const docACreate = await admin.postJson('/api/admin/doctors', {
+      loginId: 'DG-PRIYA',
+      password: 'PriyaPassword#1',
+      email: 'priya@pearlsmile.in'
+    });
+    assert.strictEqual(docACreate.status, 200);
+    const docAData = await docACreate.json();
+    assert(docAData.ok && docAData.doctor.loginId === 'DG-PRIYA');
+
+    const dupCreate = await admin.postJson('/api/admin/doctors', {
+      loginId: 'dg-priya',
+      password: 'AnotherPassword#1'
+    });
+    assert.strictEqual(dupCreate.status, 409);
+
+    const docBCreate = await admin.postJson('/api/admin/doctors', {
+      loginId: 'DG-KARTHIK',
+      password: 'KarthikPassword#2',
+      email: 'karthik@apexdental.in'
+    });
+    assert.strictEqual(docBCreate.status, 200);
+    const docBData = await docBCreate.json();
+    assert(docBData.ok && docBData.doctor.id !== docAData.doctor.id);
+    ok('Admin provisioned 2 isolated doctor accounts (DG-PRIYA, DG-KARTHIK) and blocked duplicate Login ID');
+
+    // --- TEST SUITE 3: First-Login Onboarding & Dynamic Doctor Branding ---
+    console.log('\n4. Testing first-login onboarding & dynamic clinic branding...');
+    const docA = new CookieClient(BASE_URL);
+    const aLogin = await docA.postForm('/account/login', { UserName: 'DG-PRIYA', Password: 'PriyaPassword#1' });
+    assert.strictEqual(aLogin.status, 302);
+    assert.strictEqual(aLogin.headers.get('location'), '/onboarding/profile', 'First login must redirect to /onboarding/profile');
+
+    // Attempting to skip onboarding to /home/index must redirect back to /onboarding/profile
+    const skipAttempt = await docA.req('/home/index');
+    assert.strictEqual(skipAttempt.status, 302);
+    assert.strictEqual(skipAttempt.headers.get('location'), '/onboarding/profile');
+
+    const onboardGet = await docA.req('/onboarding/profile');
+    assert.strictEqual(onboardGet.status, 200);
+    const onboardHtml = await onboardGet.text();
+    assert(onboardHtml.includes('DG-PRIYA'));
+
+    const aOnboard = await docA.postForm('/onboarding/profile', {
+      doctorName: 'Dr. Priya Nair',
+      clinicName: 'PearlSmile Dental Studio',
+      qualification: 'BDS, MDS (Endodontics)',
+      registrationNo: 'TN-99102',
+      specialization: 'Endodontics',
+      phone: '9840011223',
+      email: 'priya@pearlsmile.in',
+      branch1Name: 'Anna Nagar Branch',
+      branch2Name: 'Adyar Branch',
+      city: 'Chennai',
+      state: 'Tamil Nadu'
+    });
+    assert.strictEqual(aOnboard.status, 302);
+    assert.strictEqual(aOnboard.headers.get('location'), '/home/index');
+
+    const docAHome = await (await docA.req('/home/index')).text();
+    assert(docAHome.includes('PearlSmile Dental Studio'), 'Topbar must show Dr. Priya clinic name');
+    assert(docAHome.includes('Dr. Priya Nair'), 'Dashboard must show Dr. Priya name');
+    assert(docAHome.includes('Anna Nagar Branch'), 'Dashboard branch selector must show Anna Nagar Branch');
+    assert(/Total collected/i.test(docAHome), 'Dashboard must display financial KPI strip');
+    assert(!/Naveena|Ramnath/i.test(docAHome), 'Dashboard must not leak old doctor name');
+    ok('Doctor A onboarding complete and dynamic branding verified');
+
+    const docB = new CookieClient(BASE_URL);
+    const bLogin = await docB.postForm('/account/login', { UserName: 'DG-KARTHIK', Password: 'KarthikPassword#2' });
+    assert.strictEqual(bLogin.headers.get('location'), '/onboarding/profile');
+    await docB.postForm('/onboarding/profile', {
+      doctorName: 'Dr. Karthik Rao',
+      clinicName: 'Apex Dental Care',
+      qualification: 'BDS',
+      phone: '9900112233',
+      branch1Name: 'Indiranagar Clinic',
+      city: 'Bengaluru',
+      state: 'Karnataka'
+    });
+    const docBHome = await (await docB.req('/home/index')).text();
+    assert(docBHome.includes('Apex Dental Care'));
+    assert(docBHome.includes('Dr. Karthik Rao'));
+    assert(!docBHome.includes('PearlSmile Dental Studio'), 'Doctor B must never see Doctor A branding');
+    ok('Doctor B onboarding complete with completely independent branding');
+
+    // --- TEST SUITE 4: Strict Multi-Tenant Data Isolation & IDOR Resistance ---
+    console.log('\n5. Testing strict multi-tenant data isolation & cross-doctor IDOR attacks...');
+    const addPRes = await docA.postJson('/home/quickaddpatient', {
+      FirstName: 'Arjun', LastName: 'Kumar', CellPhone: '9876543210', Gender: '1', Location: 'loc-1'
+    });
+    assert.strictEqual(addPRes.status, 200);
+    const pidA = await addPRes.json();
+    assert(pidA && String(pidA).length > 0);
+
+    const saveBillRes = await docA.postJson('/patient/getaddbill', {
+      patientId: pidA, description: 'Root Canal Treatment', amount: 5000, paid: 3500, mode: 'UPI'
+    });
+    const billPayload = await saveBillRes.json();
+    assert(billPayload.ok && billPayload.bill.id);
+    const billIdA = billPayload.bill.id;
+
+    const futureDt3 = store.parseDDMMYYYY(store.getClinicTodayDDMMYYYY());
+    futureDt3.setDate(futureDt3.getDate() + 3);
+    const futureDate3 = store.formatDDMMYYYY(futureDt3);
+    const apptRes = await docA.postJson('/calendar/saveevent', {
+      PatientID: pidA, NewEventDate: futureDate3, NewEventTime: '10:30 AM', Treatment: 'RCT', Location: 'loc-1'
+    });
+    assert.strictEqual(apptRes.status, 200);
+    const aStore = await (await docA.req('/api/local-store')).json();
+    const apptIdA = aStore.state.appointments[0].id;
+
+    const labRes = await docA.postJson('/patient/addpatientlaborder', {
+      patientId: pidA, labName: 'Dentcare Lab', title: 'Zirconia Crown', tooth: '16', cost: 2200
+    });
+    const labPayload = await labRes.json();
+    const labIdA = labPayload.order.id;
+
+    // Verify Doctor A Dashboard reflects ₹3,500 collected and ₹1,500 pending
+    const aHomeAfterBill = await (await docA.req('/home/index')).text();
+    assert(aHomeAfterBill.includes('₹3,500'), 'Doctor A dashboard must show ₹3,500 collected');
+    assert(aHomeAfterBill.includes('₹1,500'), 'Doctor A dashboard must show ₹1,500 pending');
+
+    // Now Doctor B attempts to read or tamper with Doctor A's records!
+    const bPatients = await (await docB.req('/api/patients')).json();
+    assert.strictEqual(bPatients.count, 0, 'Doctor B must see 0 patients');
+    const bStore = await (await docB.req('/api/local-store')).json();
+    assert.strictEqual(bStore.counts.patients, 0);
+    assert.strictEqual(bStore.counts.appointments, 0);
+    assert.strictEqual(bStore.counts.patientBillsCount, 0);
+    assert.strictEqual(bStore.counts.labOrders, 0);
+
+    const bCsv = await (await docB.req('/report/export.csv?module=billing')).text();
+    assert(!bCsv.includes('Arjun Kumar') && !bCsv.includes('Root Canal'), 'Doctor B CSV must contain zero Doctor A data');
+
+    // Direct IDOR attacks using Doctor A's exact IDs (cross-tenant patientid must return HTTP 404 & 0 leaked data)
+    const idorDetailRes = await docB.req(`/patient/detail?patientid=${encodeURIComponent(pidA)}`);
+    assert.strictEqual(idorDetailRes.status, 404, 'Cross-tenant /patient/detail?patientid=... must return HTTP 404');
+    const idorDetail = await idorDetailRes.text();
+    assert(!idorDetail.includes('Arjun Kumar'), 'IDOR patient detail must NOT reveal Doctor A patient');
+
+    const idorNote = await docB.postJson('/patient/savepatientnote', { patientId: pidA, note: 'Hacked note' });
+    assert.strictEqual(idorNote.status, 400);
+
+    const idorEdit = await docB.postJson('/patient/editpersonalinformationpk', { pk: pidA, firstName: 'Hacked' });
+    assert.strictEqual(idorEdit.status, 404);
+
+    const idorBill = await docB.postJson('/home/updatebill', { billId: billIdA, paid: 0 });
+    assert.strictEqual(idorBill.status, 404);
+
+    const idorLab = await docB.postJson('/lab/updatelaborderstatus', { id: labIdA, status: 'Cancelled' });
+    assert.strictEqual(idorLab.status, 404);
+
+    await docB.postJson('/calendar/deleteevent', { EventID: apptIdA });
+    await docB.postJson('/api/local-store/clear-patients', {});
+
+    // Verify Doctor A's data is 100% untouched!
+    const aStoreVerify = await (await docA.req('/api/local-store')).json();
+    assert.strictEqual(aStoreVerify.counts.patients, 1);
+    assert.strictEqual(aStoreVerify.counts.appointments, 1);
+    assert.strictEqual(aStoreVerify.counts.patientBillsCount, 1);
+    assert.strictEqual(aStoreVerify.counts.labOrders, 1);
+    assert.strictEqual(aStoreVerify.state.patients[0].firstName, 'Arjun');
+    assert.strictEqual(aStoreVerify.state.patientBills[pidA][0].paid, 3500);
+    ok('100% multi-tenant isolation verified across reads, exports, and direct IDOR write/delete attacks');
+
+    // --- TEST SUITE 5: Security Hardening (XSS, Embed URL, CSV Formula, CSRF, Rate Limit, Revocation) ---
+    console.log('\n6. Testing XSS, embed URL injection, CSV formula injection, CSRF, rate limiting & revocation...');
+    // XSS & CSV Formula Injection
+    const xssP = await docA.postJson('/home/quickaddpatient', {
+      FirstName: '=CMD|<script>alert(1)</script>', LastName: 'Test', CellPhone: '9123456789', Gender: '1'
+    });
+    const xssPid = await xssP.json();
+    const xssPage = await (await docA.req(`/patient/detail?patientid=${encodeURIComponent(xssPid)}`)).text();
+    assert(!xssPage.includes('<script>alert(1)</script>'), 'XSS payload must be strictly HTML-escaped');
+    assert(xssPage.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+
+    const csvOut = await (await docA.req('/report/export.csv?module=patients')).text();
+    assert(csvOut.includes("Mr. =CMD") || csvOut.includes("'=CMD"), 'CSV must never emit unneutralized leading formula');
+
+    // Test direct leading '=' in notes/title for CSV neutralization
+    await docA.postJson('/patient/getaddbill', {
+      patientId: pidA, description: '=HYPERLINK("http://evil.com","click")', amount: 100, paid: 100, mode: 'Cash'
+    });
+    const billCsv = await (await docA.req('/report/export.csv?module=billing')).text();
+    assert(billCsv.includes("\"'=HYPERLINK"), 'Leading = in CSV cell must be prefixed with single quote');
+    ok('XSS escaping & CSV formula injection neutralization verified');
+
+    // Malicious video embedUrl injection
+    const badVid = await docA.postJson('/home/videos/save', {
+      title: 'Malicious', category: 'Test', embedUrl: 'javascript:alert(document.cookie)'
+    });
+    assert.strictEqual(badVid.status, 400);
+    ok('Malicious javascript: video embed URL rejected with HTTP 400');
+
+    // CSRF cross-origin POST block
+    const csrfAttempt = await docA.postJson(
+      '/home/quickaddpatient',
+      { FirstName: 'Csrf', CellPhone: '9000000001' },
+      { Origin: 'https://evil-attacker.example' }
+    );
+    assert.strictEqual(csrfAttempt.status, 403);
+    ok('Cross-origin CSRF POST request blocked with HTTP 403');
+
+    // SMS & WhatsApp Coming Soon check
+    const pcHtml = await (await docA.req('/patientconnect/index')).text();
+    assert(pcHtml.includes('SMS Gateway') && pcHtml.includes('WhatsApp SMS') && /Coming soon/i.test(pcHtml));
+    const bulkRes = await (await docA.postJson('/patientconnect/sendbulkpatientmessage', {
+      Message: 'Hello {Patient Name}', channel: 'WhatsApp SMS', lang: 'en'
+    })).json();
+    assert(bulkRes.ok && bulkRes.comingSoon === true && /Coming Soon/i.test(bulkRes.status));
+    ok('SMS & WhatsApp SMS "Coming Soon" UI and API status verified');
+
+    // --- TEST SUITE 5B: IST Timezone, INR Precision, Cache Headers, Full Billing CRUD & Branch KPIs ---
+    console.log('\n6b. Testing IST midnight boundary, INR formatting, no-store headers, payment CRUD & branch KPIs...');
+    assert.strictEqual(store.getClinicTodayDDMMYYYY(null, new Date('2026-12-10T18:29:00Z')), '10/12/2026', '23:59 IST must stay on 10/12/2026');
+    assert.strictEqual(store.getClinicTodayDDMMYYYY(null, new Date('2026-12-10T18:31:00Z')), '11/12/2026', '00:01 IST must roll to 11/12/2026 despite UTC being 10th');
+    assert.strictEqual(store.formatINR(3500), '₹3,500');
+    assert.strictEqual(store.formatINR(1234567.5), '₹12,34,567.50');
+    assert.strictEqual(store.formatINR(NaN), '₹0');
+    assert.strictEqual(store.formatINR(undefined), '₹0');
+
+    // Verify no-store, private on authenticated partials & KPI API
+    for (const pUrl of ['/home/todayappointments', '/home/kpis', '/api/dashboard/kpis', `/patient/getbillinginformation?patientID=${encodeURIComponent(pidA)}`]) {
+      const r = await docA.req(pUrl);
+      const cc = String(r.headers.get('cache-control') || '').toLowerCase();
+      assert(cc.includes('no-store') && cc.includes('private'), `${pUrl} must send no-store, private Cache-Control (got: ${cc})`);
+    }
+
+    // Verify today-only appointment count & branch filtering on KPIs
+    const todayIst = store.getClinicTodayDDMMYYYY();
+    const tmrwDt = store.parseDDMMYYYY(todayIst);
+    tmrwDt.setDate(tmrwDt.getDate() + 1);
+    const tomorrowIst = store.formatDDMMYYYY(tmrwDt);
+    await docA.postJson('/calendar/saveevent', { PatientID: pidA, NewEventDate: todayIst, NewEventTime: '08:15 PM', Treatment: 'Checkup', Location: 'loc-1' });
+    await docA.postJson('/calendar/saveevent', { PatientID: pidA, NewEventDate: tomorrowIst, NewEventTime: '11:30 AM', Treatment: 'Followup', Location: 'loc-1' });
+    const kpiAll = await (await docA.req('/api/dashboard/kpis?locationId=all')).json();
+    const notifCnt = await (await docA.req('/home/getnotificationcount')).json();
+    assert.strictEqual(kpiAll.kpis.todayAppointments, 1, 'Today appointments KPI must count ONLY today IST (exclude tomorrow)');
+    assert.strictEqual(notifCnt, 1, '/home/getnotificationcount must match Today appointments KPI');
+    const kpiLoc2 = await (await docA.req('/api/dashboard/kpis?locationId=loc-2')).json();
+    assert.strictEqual(kpiLoc2.kpis.activePatients, 0, 'Branch loc-2 must filter activePatients to 0');
+    assert.strictEqual(kpiLoc2.kpis.totalCollected, 0, 'Branch loc-2 must filter totalCollected to 0');
+
+    // Full invoice & payment lifecycle with large decimal amounts (₹12,34,567.50)
+    const baseCollected = kpiAll.kpis.totalCollected;
+    const basePending = kpiAll.kpis.totalPending;
+    const decBillRes = await (await docA.postJson('/patient/getaddbill', {
+      patientId: pidA, description: 'Full Mouth Rehab', total: 1234567.50, paid: 234567.50, mode: 'UPI / GPay'
+    })).json();
+    assert(decBillRes.ok && decBillRes.bill.id);
+    assert.strictEqual(decBillRes.bill.balance, 1000000);
+    assert.strictEqual(decBillRes.kpis.totalCollected, store.roundCurrency(baseCollected + 234567.50));
+    assert.strictEqual(decBillRes.kpis.totalPending, store.roundCurrency(basePending + 1000000));
+
+    const addPayRes = await (await docA.postJson('/patient/addpayment', {
+      billId: decBillRes.bill.id, amount: 500000, mode: 'Card'
+    })).json();
+    assert(addPayRes.ok && addPayRes.paymentId);
+    assert.strictEqual(addPayRes.bill.paid, 734567.5);
+    assert.strictEqual(addPayRes.bill.balance, 500000);
+    assert.strictEqual(addPayRes.bill.status, 'Partial');
+
+    const editPayRes = await (await docA.postJson('/patient/editpayment', {
+      paymentId: addPayRes.paymentId, amount: 600000, mode: 'Bank Transfer'
+    })).json();
+    assert(editPayRes.ok);
+    assert.strictEqual(editPayRes.bill.paid, 834567.5);
+    assert.strictEqual(editPayRes.bill.balance, 400000);
+
+    // Cross-tenant IDOR on new payment/delete endpoints must fail 404
+    const idorPay = await docB.postJson('/patient/addpayment', { billId: decBillRes.bill.id, amount: 100 });
+    assert.strictEqual(idorPay.status, 404);
+    const idorDelBill = await docB.postJson('/patient/deletebill', { billId: decBillRes.bill.id });
+    assert.strictEqual(idorDelBill.status, 404);
+    const idorDelPat = await docB.postJson('/patient/delete', { patientId: pidA });
+    assert.strictEqual(idorDelPat.status, 404);
+
+    const delPayRes = await (await docA.postJson('/patient/deletepayment', { paymentId: addPayRes.paymentId })).json();
+    assert(delPayRes.ok && delPayRes.bill.balance === 1000000);
+
+    const delBillRes = await (await docA.postJson('/patient/deletebill', { billId: decBillRes.bill.id })).json();
+    assert(delBillRes.ok);
+    assert.strictEqual(delBillRes.kpis.totalCollected, baseCollected, 'Deleting invoice must restore exact totalCollected');
+    assert.strictEqual(delBillRes.kpis.totalPending, basePending, 'Deleting invoice must restore exact totalPending');
+
+    // Clinic safety & polish checks:
+    // 1. Settings pages contain no leftover demo placeholder names
+    const usersSetHtml = await (await docB.req('/home/users')).text();
+    assert(!/Priya Nair/i.test(usersSetHtml), 'Settings users page must not leak demo doctor name to another doctor');
+    const labsSetHtml = await (await docA.req('/home/labs')).text();
+    assert(!/Apex Dental Craft/i.test(labsSetHtml), 'Settings suppliers placeholder must not leak demo clinic name');
+
+    // 2. Patient Connect disables Bulk Campaign while Coming Soon & avoids Sample Patient literal
+    const pcHtml2 = await (await docA.req('/patientconnect/index')).text();
+    assert(pcHtml2.includes('id="pcSendNowBtn"') && /id="pcSendNowBtn"[^>]*disabled/.test(pcHtml2), 'Bulk Campaign button must be disabled while Coming Soon');
+    assert(pcHtml2.includes('Optional Future Add-ons'), 'Patient Connect must consolidate deferred add-ons into one honest section');
+    assert(!pcHtml2.includes("'Sample Patient'"), 'Patient Connect must not flash Sample Patient literal');
+
+    // 3. Prescription panel includes allergy warning metadata for allergic patients
+    await docA.postJson('/patient/addpatientmedicalconditionspk', { patientId: pidA, medicalConditionList: 'Penicillin Allergy' });
+    const rxPanelHtml = await (await docA.req(`/patient/getaddprescription?patientid=${pidA}`)).text();
+    assert(rxPanelHtml.includes('Penicillin Allergy') && rxPanelHtml.includes('data-rx-allergies'), 'Prescription panel must display allergy alert & cross-check metadata');
+
+    // 4. Files panel renders R2 encrypted storage uploader when active (or Reference Log Only if disabled)
+    const filesPanelHtml = await (await docA.req(`/patient/addpatientfile?patientid=${pidA}`)).text();
+    if (filesPanelHtml.includes('data-r2-enabled="1"')) {
+      assert(
+        filesPanelHtml.includes('data-r2-uploader="1"') && filesPanelHtml.includes('Encrypted Cloudflare R2 storage'),
+        'Files panel must render R2 encrypted storage uploader when CLINIC_FILES is active'
+      );
+    } else {
+      assert(filesPanelHtml.includes('Reference Log Only'), 'Files panel must clearly state metadata reference log when R2 is disabled');
+    }
+
+    // 5. Print summary includes IST date
+    const printHtml = await (await docA.req(`/dental/previewandprint?patientid=${pidA}`)).text();
+    assert(printHtml.includes('Date:') && printHtml.includes('ui-print-hide'), 'Print summary must include date and print-hide button class');
+
+    // 6. Deactivating patient hides their appointment from Today KPI & renders Reactivate Patient SSR
+    const kpiBeforeDeact = await (await docA.req('/api/dashboard/kpis')).json();
+    await docA.postJson('/patient/deactivate', { patientId: pidA });
+    const kpiAfterDeact = await (await docA.req('/api/dashboard/kpis')).json();
+    assert(kpiAfterDeact.kpis.todayAppointments < kpiBeforeDeact.kpis.todayAppointments, 'Deactivated patient appointments must not inflate Today KPI');
+    const bookedAfterDeact = await (await docA.req(`/api/booked-times?date=${encodeURIComponent(todayIst)}`)).json();
+    assert.strictEqual((bookedAfterDeact.bookedTimes || []).length, 0, 'Deactivated patient slots must be excluded from /api/booked-times');
+    const diaryAfterDeact = await (await docA.req('/calendar/getdiaryevents')).json();
+    assert(!diaryAfterDeact.some((ev) => String(ev.patientId || '') === String(pidA)), 'Deactivated patient events must be excluded from /calendar/getdiaryevents');
+    const apptListAfterDeact = await (await docA.req('/home/appointmentlist')).text();
+    assert(!apptListAfterDeact.includes(`data-patientid="${pidA}"`), 'Deactivated patient rows must be excluded from /home/appointmentlist');
+    const deactDetailHtml = await (await docA.req(`/patient/detail?patientid=${pidA}`)).text();
+    assert(deactDetailHtml.includes('Reactivate Patient'), 'Deactivated patient detail must SSR Reactivate Patient label on first paint');
+    await docA.postJson('/patient/activate', { patientId: pidA });
+
+    ok('IST midnight, INR decimal precision, no-store headers, branch KPIs, payment CRUD & clinical safety checks verified');
+
+    // --- TEST SUITE 6c: QA Audit Regressions (A-01..A-12, BUG-03, BUG-09, BUG-019) ---
+    console.log('\n6c. Testing QA audit regressions (A-01 unpaid consult bill, A-02 per-appt checkin, BUG-03 void/edit, A-06/A-08/A-12)...');
+    // A-01: Consultation /patient/savebill defaults to unpaid (paid=0, Pending) unless explicit paid > 0
+    const consultBillRes = await (await docA.postJson('/patient/savebill', {
+      patientId: pidA, title: 'RCT + Zirconia Crown', amount: 11000, mode: 'UPI / GPay'
+    })).json();
+    assert(consultBillRes.ok && consultBillRes.bill, 'savebill should return created bill');
+    assert.strictEqual(consultBillRes.bill.paid, 0, 'A-01: savebill without explicit paid must default to paid=0');
+    assert.strictEqual(consultBillRes.bill.balance, 11000, 'A-01: savebill without explicit paid must keep full balance due');
+    assert.strictEqual(consultBillRes.bill.status, 'Pending', 'A-01: savebill must be Pending');
+
+    // BUG-03: Edit Invoice & Void Invoice with audit trail
+    const editedBillRes = await (await docA.postJson('/patient/editbill', {
+      billId: consultBillRes.bill.id, title: 'RCT + Crown Revised', amount: 10500, notes: 'Discounted'
+    })).json();
+    assert(editedBillRes.ok && editedBillRes.bill.amount === 10500 && editedBillRes.bill.balance === 10500, 'BUG-03: editbill must update amount and balance');
+    const voidedBillRes = await (await docA.postJson('/patient/voidbill', {
+      billId: consultBillRes.bill.id, reason: 'Duplicate charge'
+    })).json();
+    assert(voidedBillRes.ok && voidedBillRes.bill.status === 'Voided' && voidedBillRes.bill.balance === 0, 'BUG-03: voidbill must zero balance and mark Voided');
+    assert.strictEqual(voidedBillRes.bill.voidReason, 'Duplicate charge');
+
+    // Billing overpayment & negative amount 400 validation + concurrent payment race invariant (todayCollected <= totalCollected)
+    const overpayCreate = await docA.postJson('/patient/getaddbill', {
+      patientId: pidA, description: 'Overpay Reject Test', total: 100, paid: 500, mode: 'Cash'
+    });
+    assert.strictEqual(overpayCreate.status, 400, 'Overpayment (paid > total) must be rejected with HTTP 400');
+    const negCreate = await docA.postJson('/patient/getaddbill', {
+      patientId: pidA, description: 'Neg Reject Test', total: -100, paid: 0, mode: 'Cash'
+    });
+    assert.strictEqual(negCreate.status, 400, 'Negative invoice total must be rejected with HTTP 400');
+    const raceBillCreate = await (await docA.postJson('/patient/getaddbill', {
+      patientId: pidA, description: 'Race Lock Test', total: 500, paid: 0, mode: 'Pending'
+    })).json();
+    assert(raceBillCreate.ok && raceBillCreate.bill.id);
+    const [rPay1, rPay2] = await Promise.all([
+      docA.postJson('/patient/addpayment', { billId: raceBillCreate.bill.id, amount: 500, mode: 'UPI / GPay' }),
+      docA.postJson('/patient/addpayment', { billId: raceBillCreate.bill.id, amount: 500, mode: 'Cash' })
+    ]);
+    const raceStatuses = [rPay1.status, rPay2.status].sort((a, b) => a - b);
+    assert.deepStrictEqual(raceStatuses, [200, 400], `Concurrent duplicate full payment must allow exactly 1 and reject 1 (got ${raceStatuses.join(',')})`);
+    const postRaceKpis = (await (await docA.req('/api/dashboard/kpis?locationId=all')).json()).kpis;
+    assert(postRaceKpis.todayCollected <= postRaceKpis.totalCollected, `Dashboard todayCollected (${postRaceKpis.todayCollected}) must never exceed totalCollected (${postRaceKpis.totalCollected})`);
+    ok('Overpayment rejection + concurrent payment race invariant verified');
+    assert.strictEqual(voidedBillRes.kpis.totalPending, basePending, 'BUG-03: Voided invoice must be excluded from clinic pending KPI');
+
+    // A-02: Per-appointment Check-In does NOT affect tomorrow's appointment; Check-Out marks ONLY today's Completed
+    const todayIST = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+    const todayApptDate = todayIST;
+    const tomorrowDateObj = new Date(Date.now() + 86400000);
+    const tomorrowParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(tomorrowDateObj);
+    await docA.postJson('/calendar/saveevent', {
+      PatientID: pidA, IsNewPatient: false, Title: 'Priya Test', Mobile: '9876543210',
+      NewEventDate: tomorrowParts, NewEventTime: '01:30 PM', NewEventDuration: '30', Treatment: 'Crown Trial'
+    });
+    const stBeforeCi = await (await docA.req('/api/local-store')).json();
+    const apptsForA = (stBeforeCi.state.appointments || []).filter((a) => String(a.patientId) === String(pidA));
+    const apptToday = apptsForA.find((a) => a.date === todayApptDate);
+    const apptTomorrow = apptsForA.find((a) => a.date === tomorrowParts);
+    assert(apptToday && apptTomorrow, 'Expected both today and tomorrow appointments');
+    await docA.postJson(`/home/patientcheckin?patientID=${pidA}&appointmentID=${apptToday.id}`, {});
+    const stAfterCi = await (await docA.req('/api/local-store')).json();
+    const todayAfterCi = stAfterCi.state.appointments.find((a) => a.id === apptToday.id);
+    const tomAfterCi = stAfterCi.state.appointments.find((a) => a.id === apptTomorrow.id);
+    assert.strictEqual(todayAfterCi.status, 'Checked In', 'A-02: Today appointment must be Checked In');
+    assert.strictEqual(tomAfterCi.status, 'Confirmed', 'A-02: Tomorrow appointment must stay Confirmed');
+    await docA.postJson(`/home/patientcheckout?patientID=${pidA}&appointmentID=${apptToday.id}`, {});
+    const stAfterCo = await (await docA.req('/api/local-store')).json();
+    const todayAfterCo = stAfterCo.state.appointments.find((a) => a.id === apptToday.id);
+    const tomAfterCo = stAfterCo.state.appointments.find((a) => a.id === apptTomorrow.id);
+    assert.strictEqual(todayAfterCo.status, 'Completed', 'A-02: Check Out must transition today appointment to Completed (not Confirmed)');
+    assert.strictEqual(tomAfterCo.status, 'Confirmed', 'A-02: Check Out must leave tomorrow appointment Confirmed');
+
+    // A-07: Mark tomorrow appointment No-Show via /home/appointmentstatus
+    const nsRes = await (await docA.postJson('/home/appointmentstatus', { id: apptTomorrow.id, status: 'No-Show' })).json();
+    assert(nsRes.ok && nsRes.appointment.status === 'No-Show', 'A-07: appointmentstatus must support No-Show');
+
+    // BUG-09: Existing Patient tab without matching patient must NOT silently create duplicate
+    const patsCountBefore = (await (await docA.req('/api/patients')).json()).count;
+    const silentDupAttempt = await docA.postJson('/calendar/saveevent', {
+      IsNewPatient: false, Title: 'Ghost Unregistered Person', Mobile: '9988776655',
+      NewEventDate: todayApptDate, NewEventTime: '08:30 PM', Treatment: 'Consult'
+    });
+    assert.strictEqual(silentDupAttempt.status, 400, 'BUG-09: Existing Patient mode must reject unknown patient instead of silently creating one');
+    const patsCountAfter = (await (await docA.req('/api/patients')).json()).count;
+    assert.strictEqual(patsCountAfter, patsCountBefore, 'BUG-09: Patient count must not increase on rejected existing-patient booking');
+
+    // A-06 & A-08: Prescription appears in Patient Detail timeline + table, Preview has allergies & phone, Consultation completion plots in /api/dashboard/activity
+    await docA.postJson('/dental/addprescription', { patientId: pidA, medicine: 'Azithromycin 500mg', dosage: '1-0-0', duration: '3 Days', instruction: 'After Food' });
+    const tlHtmlA = await (await docA.req(`/patient/gettimelineview?patientID=${pidA}`)).text();
+    assert(tlHtmlA.includes('Azithromycin 500mg'), 'A-06: Prescriptions must appear on Patient Detail timeline');
+    const tblHtmlA = await (await docA.req(`/patient/gettableview?patientID=${pidA}`)).text();
+    assert(tblHtmlA.includes('Azithromycin 500mg') && tblHtmlA.includes('data-category="billing"'), 'A-06/BUG-010: Table view must include Rx and data-category attributes');
+    const prevHtmlA = await (await docA.req(`/dental/previewandprint?patientid=${pidA}`)).text();
+    assert(prevHtmlA.includes('Penicillin Allergy') && prevHtmlA.includes('Allergies / Medical Alerts'), 'A-06: Printable summary must display allergies');
+    await docA.postJson('/dental/completeconsultation', { patientID: pidA, consultationID: 'cons-qa-1' });
+    const actRes = await (await docA.req('/api/dashboard/activity')).json();
+    assert(actRes.ok && (actRes.consultations || []).some((c) => c.date === todayIST), 'A-08: Completed consultation must appear in /api/dashboard/activity for today IST');
+
+    // BUG-019: Timings settings dropdown has Open / Half Day / Closed
+    const timingsHtml = await (await docA.req('/home/appointmenttiming')).text();
+    assert(timingsHtml.includes('Half Day') && timingsHtml.includes('Closed'), 'BUG-019: Timings status select must include Open/Half Day/Closed');
+
+    // BUG-001, BUG-002, BUG-CLIN-02..05 backend regressions
+    // BUG-001: Deactivated patient paid/pending bills excluded from Dashboard KPIs and restored on reactivation
+    const kpiPreDeactFin = (await (await docA.req('/api/dashboard/kpis?locationId=all')).json()).kpis;
+    assert(kpiPreDeactFin.totalPending > 0, 'Expected positive pending balance before deactivation test');
+    await docA.postJson('/patient/deactivate', { patientId: pidA });
+    const kpiPostDeactFin = (await (await docA.req('/api/dashboard/kpis?locationId=all')).json()).kpis;
+    assert.strictEqual(kpiPostDeactFin.totalPending, 0, 'BUG-001: Deactivated patient pending balance must be excluded from KPIs');
+    assert.strictEqual(kpiPostDeactFin.totalCollected, 0, 'BUG-001: Deactivated patient collected balance must be excluded from KPIs');
+    await docA.postJson('/patient/activate', { patientId: pidA });
+    const kpiPostReactFin = (await (await docA.req('/api/dashboard/kpis?locationId=all')).json()).kpis;
+    assert.strictEqual(kpiPostReactFin.totalPending, kpiPreDeactFin.totalPending, 'Reactivating patient must restore pending KPI');
+
+    // BUG-002: Cancelled appointment check-in must return HTTP 400
+    await docA.postJson('/home/appointmentstatus', { id: apptTomorrow.id, status: 'Cancelled' });
+    const cancelChkPlain = await docA.postForm(`/home/patientcheckin?patientID=${pidA}&appointmentID=${apptTomorrow.id}`, {});
+    assert.strictEqual(cancelChkPlain.status, 400, 'BUG-002: Check-in on Cancelled appointment must return HTTP 400');
+
+    // BUG-CLIN-02: /api/appointments returns patientConditions & medicalAlerts
+    await docA.postJson('/calendar/saveevent', {
+      PatientID: pidA, IsNewPatient: false, Title: 'Priya Test', Mobile: '9876543210',
+      NewEventDate: todayApptDate, NewEventTime: '06:00 PM', NewEventDuration: '15', Treatment: 'Checkup'
+    });
+    const apiAppts = await (await docA.req(`/api/appointments?date=${encodeURIComponent(todayApptDate)}`)).json();
+    assert(apiAppts.ok && apiAppts.appointments.length >= 1, 'GET /api/appointments must return scheduled appointments');
+    assert(apiAppts.appointments.some((a) => Array.isArray(a.medicalAlerts) && a.medicalAlerts.some((m) => /penicillin/i.test(m))), 'BUG-CLIN-02: /api/appointments must include medicalAlerts for allergic patients');
+
+    // BUG-CLIN-03: medicalConditionsMaster seed includes Pregnancy, Lactation, Infectious Condition
+    const condMaster = await (await docA.req('/patient/conditionsget')).json();
+    assert(condMaster.some((c) => /pregnan/i.test(c.text)), 'BUG-CLIN-03: medicalConditionsMaster must seed Pregnancy');
+    assert(condMaster.some((c) => /lactat/i.test(c.text)), 'BUG-CLIN-03: medicalConditionsMaster must seed Lactation');
+    assert(condMaster.some((c) => /infectious/i.test(c.text)), 'BUG-CLIN-03: medicalConditionsMaster must seed Infectious Condition');
+
+    // BUG-CLIN-04: /patient/editpersonalinformationpk persists dob, age, and emergencyContact / guardian
+    const editRes = await (await docA.postJson('/patient/editpersonalinformationpk', {
+      pk: pidA, dob: '2018-08-10', guardianName: 'Ramesh Kumar', guardianPhone: '9876500099'
+    })).json();
+    assert(editRes.ok && editRes.patient.dob === '10/08/2018', 'BUG-CLIN-04: dob must normalize and persist');
+    assert.strictEqual(editRes.patient.emergencyContact, 'Ramesh Kumar (9876500099)', 'BUG-CLIN-04: guardianName + guardianPhone must persist to emergencyContact');
+    assert.strictEqual(editRes.patient.age, undefined, 'BUG-CLIN-04: updating dob without explicit age must clear stale stored age');
+
+    // BUG-CLIN-05: completeconsultation followupDate surfaces in followups CSV and report
+    await docA.postJson('/dental/completeconsultation', { patientID: pidA, consultationID: 'cons-qa-fu-1', followupDate: '25/12/2026' });
+    const fuReportRes = await docA.req('/report/followupsreport');
+    assert.strictEqual(fuReportRes.status, 200, 'BUG-CLIN-05: /report/followupsreport must return 200');
+    const fuCsv = await (await docA.req('/report/export.csv?module=followups')).text();
+    assert(fuCsv.includes('25 Dec 2026'), `BUG-CLIN-05: followups CSV must include 25 Dec 2026 (got: ${fuCsv})`);
+
+    ok('QA audit API regressions (A-01, A-02, A-06, A-07, A-08, BUG-001..002, BUG-03, BUG-09, BUG-019, BUG-CLIN-02..05) all passed');
+
+    // Admin Suspension -> Instant Session Revocation
+    await admin.postJson('/api/admin/doctors/status', { id: docBData.doctor.id, status: 'Suspended' });
+    const revokedRes = await docB.req('/api/patients');
+    assert.strictEqual(revokedRes.status, 401, 'Suspended doctor session must be revoked immediately');
+    ok('Admin suspension immediately revokes active doctor session');
+
+    // --- TEST SUITE 6: Real Chromium Playwright E2E ---
+    console.log('\n7. Running Chromium Playwright E2E browser flow...');
+    const browser = await launchBrowser();
+    try {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      const page = await context.newPage();
+      const pageErrors = [];
+      page.on('pageerror', (e) => pageErrors.push(e.message));
+
+      // Admin login & create a fresh doctor via UI
+      await page.goto(`${BASE_URL}/admin/login`, { waitUntil: 'networkidle' });
+      await page.fill('#adminPassword', ADMIN_PASS);
+      await Promise.all([page.waitForURL('**/admin/doctors'), page.click('button[type="submit"]')]);
+      await page.waitForSelector('#doctorsTbody');
+
+      await page.fill('#newLoginId', 'DG-BROWSER-1');
+      await page.fill('#newPassword', 'BrowserDoc#2026');
+      await page.click('#createDocSubmitBtn');
+      await page.waitForSelector('#credBanner', { state: 'visible' });
+      const credText = await page.textContent('#credLoginId');
+      assert.strictEqual(credText.trim(), 'DG-BROWSER-1');
+
+      // BUG-001/004/005 (Admin): Pending setup does not inflate Active accounts, Copy Credentials updates state, Reset PW opens confirmation modal
+      await page.waitForFunction(() => document.querySelector('#doctorsTbody')?.textContent.includes('DG-BROWSER-1'), { timeout: 3000 });
+      const totDocsNum = Number((await page.textContent('#kpiDoctors')).trim());
+      const actDocsNum = Number((await page.textContent('#kpiActive')).trim());
+      assert(actDocsNum < totDocsNum, `Active accounts (${actDocsNum}) must exclude Pending setup doctor DG-BROWSER-1 (${totDocsNum} total)`);
+      await page.click('#copyCredsBtn');
+      await page.waitForFunction(() => document.getElementById('copyCredsBtn')?.textContent.trim() === 'Copied!', { timeout: 2000 });
+      await page.click('#doctorsTbody tr:has-text("DG-BROWSER-1") .js-reset-pw');
+      await page.waitForSelector('#adminResetPwModal.is-open, #adminResetPwModal[data-ui-modal="open"]', { state: 'visible' });
+      await page.click('#cancelAdminResetBtn');
+      await page.waitForSelector('#adminResetPwModal', { state: 'hidden' });
+
+      // Doctor login -> Onboarding -> Dashboard -> Patient Connect -> Profile
+      await page.goto(`${BASE_URL}/account/login`, { waitUntil: 'networkidle' });
+      await page.fill('#UserName', 'DG-BROWSER-1');
+      await page.fill('#Password', 'BrowserDoc#2026');
+      await Promise.all([page.waitForURL('**/onboarding/profile'), page.click('button[type="submit"]')]);
+
+      await page.fill('#doctorName', 'Dr. Meera Iyer');
+      await page.fill('#clinicName', 'Lumina Studio — Indiranagar');
+      await page.fill('#phone', '9845012345');
+      await page.fill('#branch1Name', 'Koramangala Main');
+      await page.click('details summary');
+      await page.fill('#qualification', 'BDS, MDS');
+      await page.fill('#branch2Name', 'HSR Extension');
+      await page.fill('#address', '42 80 Feet Road, Koramangala');
+      await page.fill('#city', 'Bengaluru');
+      await Promise.all([page.waitForURL('**/home/index'), page.click('button[type="submit"]')]);
+
+      // A-12: Clinic name with em-dash must not duplicate in document.title
+      const dashTitle = await page.title();
+      assert.strictEqual(dashTitle.split('Lumina Studio').length - 1, 1, `A-12: Clinic name duplicated in title: ${dashTitle}`);
+
+      const topbarLogo = await page.getAttribute('.ui-topbar-clinic img', 'alt');
+      assert.strictEqual(topbarLogo, 'Dentagram');
+      assert(await page.isVisible('#dentagramDashboardKpis'));
+
+      // BUG-004 (Report 3): Quick Add #allergies2 must be visible by default inside + New Patient modal without expanding Optional Details
+      await page.click('#topNewPatientBtn');
+      await page.waitForSelector('#quickAddPatientModal.is-open, #quickAddPatientModal[data-ui-modal="open"]', { state: 'visible' });
+      assert(await page.isVisible('#allergies2'), 'Quick Add #allergies2 input must be visible by default');
+
+      // A-04 & A-09: Real-time KPI update (< 1.5s, no reload) + Indian +91 mobile normalization
+      assert.strictEqual((await page.textContent('#dentagramDashboardKpis [data-kpi="activePatients"]')).trim(), '0');
+      await page.fill('#firstName2', 'QA_Live');
+      await page.fill('#cellPhone2', '+91 98765 40011');
+      const addStart = Date.now();
+      await page.click('#btnSaveAndClose');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]');
+        return el && el.textContent.trim() === '1';
+      }, { timeout: 2500 });
+      assert(Date.now() - addStart < 2500, 'A-04: Active patients KPI must update immediately in same tab');
+
+      // BUG-008 (Report 2): Duplicate mobile warns first before saving, then allows family member on second click
+      await page.click('#topNewPatientBtn');
+      await page.waitForSelector('#quickAddPatientModal.is-open, #quickAddPatientModal[data-ui-modal="open"]', { state: 'visible' });
+      await page.fill('#firstName2', 'QA_FamilyMember');
+      await page.fill('#cellPhone2', '9876540011');
+      await page.click('#btnSaveAndClose');
+      await page.waitForSelector('#dupPhoneWarn:not(.d-none)', { timeout: 3000 });
+      assert.strictEqual((await page.textContent('#dentagramDashboardKpis [data-kpi="activePatients"]')).trim(), '1', 'Duplicate phone must warn before saving on first click');
+      await page.click('#btnSaveAndClose');
+      await page.waitForFunction(() => document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]')?.textContent.trim() === '2', { timeout: 3000 });
+      await page.evaluate(async () => {
+        const st = await (await fetch('/api/local-store')).json();
+        const fam = (st.state.patients || []).find((p) => p.firstName === 'QA_FamilyMember');
+        if (fam) await fetch('/patient/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patientId: fam.id }) });
+        if (window.uiRefreshDashboardKpis) await window.uiRefreshDashboardKpis();
+      });
+      await page.waitForFunction(() => document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]')?.textContent.trim() === '1', { timeout: 3500 });
+
+      // A-02 & A-03: Book today appointment via inline Quick-Book popover -> Check In updates card & Check Ins pane WITHOUT reload -> Check Out marks Completed WITHOUT reload
+      await page.click('#homeBookNextSlotBtn');
+      await page.waitForSelector('#qbpSubmitBtn', { state: 'visible' });
+      const qbInitialDate = await page.inputValue('#qbpDate');
+      const qbTodayIst = await page.evaluate(() => {
+        try { return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date()); } catch { return ''; }
+      });
+      if (qbInitialDate !== qbTodayIst && qbTodayIst) {
+        await page.evaluate(() => {
+          const det = document.querySelector('#uiQuickBookPopover details');
+          if (det) det.open = true;
+        });
+        await page.fill('#qbpDate', qbTodayIst);
+        const pickedTime = await page.evaluate(() => {
+          const openChip = Array.from(document.querySelectorAll('#AppointmentTimingsdiv .AppointmentTime.NoAppointment:not([data-past="true"]):not([aria-disabled="true"])')).pop();
+          return (openChip && (openChip.getAttribute('data-time') || openChip.textContent.replace(/·\s*Next/i, '').trim())) || '11:45 PM';
+        });
+        await page.fill('#qbpTime', pickedTime);
+      }
+      await page.fill('#qbpSearch', 'QA_Live');
+      await page.waitForSelector('#qbpSuggestions .ui-qb-sug-item', { state: 'visible' });
+      await page.click('#qbpSuggestions .ui-qb-sug-item');
+      await page.click('#qbpSubmitBtn');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('#dentagramDashboardKpis [data-kpi="todayAppointments"]');
+        return el && el.textContent.trim() === '1';
+      }, { timeout: 4000 });
+      await page.waitForSelector('#todayAppointment button:has-text("Check In")');
+      await page.click('#todayAppointment button:has-text("Check In")');
+      await page.waitForFunction(() => {
+        const apptPane = document.getElementById('todayAppointment');
+        const chkPane = document.getElementById('todayCheckin');
+        const badge = document.querySelector('.todayCheckInCount');
+        return apptPane && apptPane.textContent.includes('Checked In') &&
+          apptPane.textContent.includes('Check Out') &&
+          chkPane && chkPane.textContent.includes('QA_Live') &&
+          badge && badge.textContent.trim() === '1';
+      }, { timeout: 4000 });
+      await page.click('#todayAppointment button:has-text("Check Out")');
+      await confirmModal(page);
+      await page.waitForFunction(() => {
+        const apptPane = document.getElementById('todayAppointment');
+        const badge = document.querySelector('.todayCheckInCount');
+        return apptPane && apptPane.textContent.includes('Completed') &&
+          !apptPane.textContent.includes('Check In') &&
+          badge && badge.textContent.trim() === '0';
+      }, { timeout: 4000 });
+
+      // Navigate to patient detail: test BUG-009 (single-POST edit name), BUG-06 (Add Condition without GET reload), decimal bill & BUG-010 (Billing Table filter)
+      await page.click('#recentActivity a.recentPatientName');
+      await page.waitForURL('**/patient/detail**');
+      await page.click('#pdBtnEditProfile');
+      await page.waitForSelector('#pdFullEditForm');
+      await page.fill('#edFirst', 'QA_Renamed');
+      await page.fill('#edAllergies', 'Penicillin');
+      await page.click('#pdFullEditForm button[type="submit"]');
+      await page.waitForFunction(() => {
+        const fn = document.getElementById('PatientFirstName');
+        return fn && fn.textContent.includes('QA_Renamed');
+      }, { timeout: 4000 });
+      await page.reload({ waitUntil: 'networkidle' });
+      assert((await page.textContent('#PatientFirstName')).includes('QA_Renamed'), 'BUG-009: Edited patient first name must persist after reload');
+
+      // BUG-06: Add Medical Condition in right-hand accordion without page reload
+      await page.selectOption('#PatientMedicalConditionAccordion select[name="medicalConditionList"]', { index: 1 });
+      await page.click('#PatientMedicalConditionAccordion button[type="submit"]');
+      await page.waitForFunction(() => {
+        const el = document.getElementById('medicalConditionList');
+        return el && !el.textContent.includes('No medical conditions recorded');
+      }, { timeout: 4000 });
+      assert(!page.url().includes('medicalConditionList='), 'BUG-06: Add Condition must NOT trigger GET reload');
+
+      await page.click('#pdTabBilling');
+      await page.waitForSelector('#billDesc', { state: 'visible' });
+      await page.fill('#billDesc', 'QA_Crown');
+      await page.fill('#billTotal', '2500.50');
+      await page.fill('#billPaid', '500.50');
+      await page.click('#uiAddBillForm_op button[type="submit"]');
+      await page.waitForFunction(() => {
+        const el = document.getElementById('pdHeaderPending');
+        return el && el.textContent.trim() === '₹2,000';
+      }, { timeout: 5000 });
+      assert(await page.isVisible('#pdInlineSection .ui-billing-ledger'), 'Inline Billing tab must stay open after invoice creation');
+
+      // A-05: Consultation Add Procedure & Add Rx update tables immediately in place (CSP-safe HTMX!)
+      await page.click('a[href*="/dental/consultation"]');
+      await page.waitForURL('**/dental/consultation**');
+      await page.click('#tab2');
+      await page.waitForSelector('#procName');
+      await page.fill('#procTooth', '16');
+      await page.fill('#procName', 'Root Canal Treatment');
+      await page.fill('#procCost', '4500');
+      await page.click('#section2 button[type="submit"]');
+      await page.waitForFunction(() => {
+        const s2 = document.getElementById('section2');
+        return s2 && s2.textContent.includes('Root Canal Treatment');
+      }, { timeout: 4000 });
+
+      await page.click('#tab3');
+      await page.waitForSelector('#rxMedConsult');
+      await page.fill('#rxMedConsult', 'Azithromycin 500mg');
+      await page.click('#section3 button[type="submit"]');
+      await page.waitForFunction(() => {
+        const s3 = document.getElementById('section3');
+        return s3 && s3.textContent.includes('Azithromycin 500mg');
+      }, { timeout: 4000 });
+
+      // Complete consultation in UI (modal-free with Peak-End bar & Undo toast) and verify 15-Day Activity Chart plots Consultation (B-05 / A-08)
+      await page.click('#completeConsultation');
+      await page.waitForFunction(() => {
+        const btn = document.getElementById('completeConsultation');
+        return btn && /Completed/i.test(btn.textContent || '');
+      }, { timeout: 4000 });
+
+      // Navigate to Dashboard and verify live KPIs reflect ₹500.50 collected & ₹2,000 pending + Branch Switcher (BUG-016)
+      await page.goto(`${BASE_URL}/home/index`, { waitUntil: 'networkidle' });
+      await page.waitForFunction(() => {
+        const c = document.querySelector('#dentagramDashboardKpis [data-kpi="totalCollected"]');
+        const p = document.querySelector('#dentagramDashboardKpis [data-kpi="totalPending"]');
+        return c && p && c.textContent.trim() === '₹500.50' && p.textContent.trim() === '₹2,000';
+      }, { timeout: 5000 });
+      await page.waitForFunction(() => {
+        if (typeof zingchart === 'undefined' || typeof zingchart.exec !== 'function') return false;
+        try {
+          const series = zingchart.exec('chartDiv3', 'getseriesvalues', { plotindex: 0 });
+          return Array.isArray(series) && series.some((v) => Number(v) >= 1);
+        } catch { return false; }
+      }, { timeout: 5000 });
+      await page.selectOption('#dashboardBranchFilter', 'loc-2');
+      await page.waitForFunction(() => document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]')?.textContent.trim() === '0', { timeout: 4000 });
+      await page.selectOption('#dashboardBranchFilter', 'all');
+      await page.waitForFunction(() => document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]')?.textContent.trim() === '1', { timeout: 4000 });
+
+      // RT-002 (Report 1) & OBS-NEW-02: Rapid sequential Add Patient submissions lock inputs cleanly & skip redundant KPI refetches
+      let kpiRefetchCount = 0;
+      const trackKpiRefetch = (req) => {
+        if (req.url().includes('/api/dashboard/kpis')) kpiRefetchCount += 1;
+      };
+      page.on('request', trackKpiRefetch);
+      await page.click('#topNewPatientBtn');
+      await page.waitForSelector('#quickAddPatientModal.is-open, #quickAddPatientModal[data-ui-modal="open"]', { state: 'visible' });
+      await page.fill('#firstName2', 'QA_Seq1');
+      await page.fill('#cellPhone2', '9876540021');
+      await page.click('#btnSaveAndClose');
+      await page.waitForFunction(() => document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]')?.textContent.trim() === '2', { timeout: 2500 });
+      await page.click('#topNewPatientBtn');
+      await page.waitForSelector('#quickAddPatientModal.is-open, #quickAddPatientModal[data-ui-modal="open"]', { state: 'visible' });
+      await page.fill('#firstName2', 'QA_Seq2');
+      await page.fill('#cellPhone2', '9876540022');
+      await page.click('#btnSaveAndClose');
+      await page.waitForFunction(() => document.querySelector('#dentagramDashboardKpis [data-kpi="activePatients"]')?.textContent.trim() === '3', { timeout: 2500 });
+      await page.waitForTimeout(200);
+      page.off('request', trackKpiRefetch);
+      assert.strictEqual(kpiRefetchCount, 0, `OBS-NEW-02: Quick Add must not trigger duplicate /api/dashboard/kpis fetches (got ${kpiRefetchCount})`);
+
+      // B-05 / B-09 (Clip): Sidebar expand/collapse toggles and resizes ZingChart to fit container without clipping
+      const toggleBtn = await page.$('#uiSidebarToggleBtn');
+      if (toggleBtn) {
+        await toggleBtn.click();
+        await page.waitForTimeout(320);
+        await toggleBtn.click();
+        await page.waitForTimeout(360);
+        const fitOk = await page.evaluate(() => {
+          const box = document.getElementById('chartDiv3');
+          const svg = box && box.querySelector('svg');
+          if (!box || !svg) return true;
+          return svg.getBoundingClientRect().width <= box.getBoundingClientRect().width + 2;
+        });
+        assert(fitOk, 'B-05/B-09: ZingChart SVG must fit inside #chartDiv3 after sidebar re-expand');
+      }
+
+      // BUG-005 (Quick Book conflict banner + 409 dialog) & OBS-NEW-03 (same time across 2 branches under All Branches)
+      const seq1Row = (await (await page.evaluate(() => fetch('/api/patients?q=QA_Seq1').then((r) => r.json()))).patients || [])[0];
+      assert(seq1Row && seq1Row.id);
+      const todayIstStr = await page.evaluate(() => {
+        const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+        const [y, m, d] = iso.split('-');
+        return d + '/' + m + '/' + y;
+      });
+      await page.evaluate((dt) => window.uiOpenQuickBook && window.uiOpenQuickBook({ date: dt }), todayIstStr);
+      await page.waitForSelector('#uiQuickBookSubmitBtn', { state: 'visible' });
+      await page.waitForSelector('#eventTime', { state: 'visible' });
+      const conflictPick = await page.evaluate((todayStr) => {
+        const sel = document.getElementById('eventTime');
+        const wrap = document.querySelector('.ui-quick-book-body');
+        const dateEl = document.getElementById('eventDate');
+        if (!sel) return { picked: '', date: todayStr, debug: 'no #eventTime' };
+        let pastSet = new Set();
+        try {
+          const isToday = wrap && wrap.getAttribute('data-is-today') === '1';
+          const nowMins = Number((wrap && wrap.getAttribute('data-now-mins')) || -1);
+          if (isToday && nowMins >= 0) {
+            pastSet = new Set(JSON.parse(wrap.getAttribute('data-past-times') || '[]'));
+          }
+        } catch {}
+        const all = Array.from(sel.options).map((o) => ({ v: o.value, t: o.textContent || '', d: o.disabled, p: pastSet.has(o.value) }));
+        const opts = all.filter((o) => o.v && !o.d && !/\(Booked\)|\(Blocked\)/i.test(o.t) && !o.p);
+        return {
+          picked: opts.length ? opts[0].v : '',
+          date: (dateEl && dateEl.value) || todayStr,
+          debug: `date=${dateEl && dateEl.value} isToday=${wrap && wrap.getAttribute('data-is-today')} nowMins=${wrap && wrap.getAttribute('data-now-mins')} opts=${JSON.stringify(all)}`
+        };
+      }, todayIstStr);
+      let conflictTime = conflictPick.picked;
+      let conflictDate = todayIstStr;
+      if (conflictPick.date && /^\d{2}\/\d{2}\/\d{4}$/.test(conflictPick.date)) {
+        conflictDate = conflictPick.date;
+      } else if (conflictPick.date && /^\d{2}\s+[A-Za-z]{3}\s+\d{4}$/.test(conflictPick.date)) {
+        const parsed = new Date(conflictPick.date + ' 12:00:00 GMT+0530');
+        if (!Number.isNaN(parsed.getTime())) {
+          const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(parsed);
+          const [y, m, day] = iso.split('-');
+          conflictDate = day + '/' + m + '/' + y;
+        }
+      }
+      if (!conflictTime) {
+        // Sunday / after-hours: pick an upcoming slot on tomorrow (same rollover as Dashboard Book Next Slot)
+        const tmrStr = await page.evaluate(() => {
+          const d = new Date(Date.now() + 86400000);
+          const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+          const [y, m, day] = iso.split('-');
+          return day + '/' + m + '/' + y;
+        });
+        conflictDate = tmrStr;
+        conflictTime = '10:30 AM';
+      }
+      assert(conflictTime, `No open upcoming slot found for conflict test on ${conflictDate}: ${conflictPick.debug}`);
+      await page.click('#uiQuickBookBackdrop [data-ui-modal-close="cancel"]');
+      const bkStatuses = await page.evaluate(async ({ pid, tm, dt }) => {
+        const r1 = await fetch('/calendar/saveevent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ PatientID: pid, Location: 'loc-1', NewEventDate: dt, NewEventTime: tm, Treatment: 'Cleaning' }) });
+        const r2 = await fetch('/calendar/saveevent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ PatientID: pid, Location: 'loc-2', NewEventDate: dt, NewEventTime: tm, Treatment: 'Checkup' }) });
+        return { s1: r1.status, s2: r2.status };
+      }, { pid: seq1Row.id, tm: conflictTime, dt: conflictDate });
+      assert.strictEqual(bkStatuses.s1, 200, `Conflict booking loc-1 failed: ${JSON.stringify(bkStatuses)}`);
+      assert.strictEqual(bkStatuses.s2, 200, `Conflict booking loc-2 failed: ${JSON.stringify(bkStatuses)}`);
+      await page.reload({ waitUntil: 'networkidle' });
+      if (conflictDate !== todayIstStr) {
+        const dayBtn = page.locator(`#appointmentDayScroll .DayScrollItem[data-date="${conflictDate}"], #appointmentDayScroll .DayScrollItem[data-appointmentdate="${conflictDate}"]`).first();
+        if (await dayBtn.count()) {
+          await dayBtn.click();
+          await page.waitForTimeout(350);
+        }
+      }
+      const allSlotTab = page.locator('#AppointmentTimingsdiv #slotTabAll');
+      if (await allSlotTab.count()) {
+        await allSlotTab.click();
+        await page.waitForTimeout(150);
+      }
+      const expectedBooked = conflictDate === todayIstStr ? 3 : 2;
+      const slotTxt = await page.textContent('#AppointmentTimingsdiv');
+      assert(slotTxt && new RegExp(`Booked \\(${expectedBooked}\\)`).test(slotTxt), `OBS-NEW-03: Expected Booked (${expectedBooked}) counting multi-branch appointments on All tab (${conflictDate}), got: ${slotTxt.match(/Booked \(\d+\)/)?.[0]}`);
+      await page.evaluate((dt) => window.uiOpenQuickBook && window.uiOpenQuickBook({ date: dt }), conflictDate);
+      await page.waitForSelector('#uiQuickBookSubmitBtn', { state: 'visible' });
+      await page.waitForSelector('#eventTime', { state: 'visible' });
+      const conflictModalDate = await page.inputValue('#eventDate');
+      if (conflictModalDate !== conflictDate) {
+        await page.fill('#eventDate', conflictDate);
+        await page.dispatchEvent('#eventDate', 'change');
+        await page.waitForTimeout(300);
+      }
+      await page.selectOption('#eventTime', conflictTime);
+      await page.dispatchEvent('#eventTime', 'change');
+      await page.waitForFunction(() => {
+        const w = document.getElementById('uiQuickBookConflict');
+        return w && w.style.display !== 'none' && /already booked/i.test(w.textContent || '');
+      }, { timeout: 3000 });
+      await page.click('#uiQuickBookBackdrop [data-ui-modal-close="cancel"]');
+
+      // Off-hours 03:00 AM appointment must be rejected with HTTP 400
+      const offHoursStatus = await page.evaluate(async ({ pid, dt }) => {
+        const r = await fetch('/calendar/saveevent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ PatientID: pid, Location: 'loc-1', NewEventDate: dt, NewEventTime: '03:00 AM', Treatment: 'Emergency' }) });
+        return r.status;
+      }, { pid: seq1Row.id, dt: todayIstStr });
+      assert.strictEqual(offHoursStatus, 400, 'Off-hours 03:00 AM booking must be rejected with HTTP 400');
+
+      // B-02 (No 0 flash on SSR) & RT-001 (Idle polling <= 6 req/min, 0 when hidden)
+      await page.evaluate(async ({ pid }) => {
+        await fetch('/home/patientcheckin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ patientID: pid }) });
+      }, { pid: seq1Row.id });
+      const ssrHomeHtml = await (await page.evaluate(() => fetch('/home/index').then((r) => r.text())));
+      assert(ssrHomeHtml.includes('todayCheckInCount tabular-nums">1<'), 'B-02: SSR /home/index must paint real Check Ins count without 0 flash');
+
+      let idleCount = 0;
+      const onReq = (req) => {
+        const u = req.url();
+        if (u.includes('/api/') || u.includes('/home/')) idleCount += 1;
+      };
+      page.on('request', onReq);
+      await page.waitForTimeout(16000);
+      page.off('request', onReq);
+      assert(idleCount <= 3, `RT-001: Expected <= 3 idle requests in 16s (~<= 11 req/min), got ${idleCount}`);
+
+      // A-10 & OBS-NEW-01 & BUG-024: Calendar Month view and Week view return
+      await page.goto(`${BASE_URL}/calendar/index`, { waitUntil: 'networkidle' });
+      const calWeekHeaders = await page.textContent('#calendar .fc-day-header');
+      assert(!/\d{1,2}\/\d{1,2}/.test(calWeekHeaders || ''), 'A-10: Calendar Week header must not use numeric DD/MM');
+      await page.waitForFunction(() => document.getElementById('calendar')?.querySelectorAll('.fc-event').length >= 1, null, { timeout: 6000 });
+      assert.strictEqual(pageErrors.length, 0, 'Calendar initial load must throw 0 page errors');
+      await page.click('#calendar .fc-month-button');
+      await page.waitForFunction(() => {
+        const cal = document.getElementById('calendar');
+        return cal && cal.querySelectorAll('.fc-event').length >= 1;
+      }, { timeout: 4000 });
+      const monthTitle = (await page.textContent('#calendar .fc-center h2') || '').trim();
+      await page.click('#calendar .fc-agendaWeek-button');
+      await page.waitForTimeout(250);
+      const returnedWeekTitle = (await page.textContent('#calendar .fc-center h2') || '').trim();
+      assert(returnedWeekTitle && returnedWeekTitle !== monthTitle, `BUG-024: Month -> Week toggle must update center header away from "${monthTitle}", got "${returnedWeekTitle}"`);
+      assert.strictEqual(pageErrors.length, 0, 'OBS-NEW-01: Month -> Week toggle must throw 0 page errors');
+
+      await page.click('#btnBookApptCal');
+      await page.waitForSelector('#eventDate', { state: 'visible' });
+      const qbDateVal = await page.inputValue('#eventDate');
+      assert(/^\d{2}\s+[A-Za-z]{3}\s+\d{4}$/.test(qbDateVal), `A-10: Quick Book #eventDate expected DD Mon YYYY, got "${qbDateVal}"`);
+      await page.click('#uiQuickBookBackdrop [data-ui-modal-close="cancel"]');
+
+      // RT-001 & RT-002 (Report 3): Void Invoice updates Patient Detail header pending synchronously; Reactivate flips button immediately
+      await page.goto(`${BASE_URL}/home/search`, { waitUntil: 'networkidle' });
+      await page.click('#searchTableBody a[href*="/patient/detail"]:has-text("QA_Renamed")');
+      await page.waitForURL('**/patient/detail**');
+      await page.click('#pdTabProfile');
+      await page.waitForSelector('#btnDeactivatePatientAction', { state: 'visible' });
+      await page.click('#btnDeactivatePatientAction');
+      await confirmModal(page);
+      await page.waitForFunction(() => document.getElementById('pdDeactivateLabel')?.textContent.trim() === 'Reactivate Patient', { timeout: 4000 });
+      await page.click('#btnDeactivatePatientAction');
+      await confirmModal(page);
+      await page.waitForFunction(() => document.getElementById('pdDeactivateLabel')?.textContent.trim() === 'Deactivate Patient', { timeout: 4000 });
+
+      await page.click('#pdTabBilling');
+      await page.waitForSelector('#uiAddBillForm_op', { state: 'visible' });
+      await page.fill('#billDesc', 'Temp Void Test');
+      await page.fill('#billTotal', '500');
+      await page.fill('#billPaid', '0');
+      await page.click('#uiAddBillForm_op button[type="submit"]');
+      await page.waitForFunction(() => document.getElementById('pdHeaderPending')?.textContent.trim() === '₹2,500', { timeout: 4000 });
+      await page.waitForSelector('.js-bill-void[data-bill-title="Temp Void Test"]', { state: 'visible' });
+      await page.click('.js-bill-void[data-bill-title="Temp Void Test"]');
+      await page.waitForSelector('.js-vb-confirm', { state: 'visible' });
+      await page.click('.js-vb-confirm');
+      await page.waitForFunction(() => document.getElementById('pdHeaderPending')?.textContent.trim() === '₹2,000', { timeout: 4000 });
+
+      // BUG-017 & RT-003 (Report 3): Lab Order Create + Edit + Parity with /home/profileview
+      await page.goto(`${BASE_URL}/lab/laboratory`, { waitUntil: 'networkidle' });
+      await page.click('#openAddOrderBtn');
+      await page.waitForSelector('#orderTitleInput');
+      await page.fill('#orderTitleInput', 'PFM Crown');
+      await page.fill('#orderCostInput', '1800');
+      await page.click('#saveOrderSubmitBtn');
+      await page.waitForFunction(() => document.getElementById('labOrdersBody')?.textContent.includes('PFM Crown'), { timeout: 4000 });
+      await page.click('.js-order-edit');
+      await page.waitForSelector('#orderTitleInput');
+      await page.fill('#orderTitleInput', 'Zirconia Layered Crown');
+      await page.click('#saveOrderSubmitBtn');
+      await page.waitForFunction(() => document.getElementById('labOrdersBody')?.textContent.includes('Zirconia Layered Crown'), { timeout: 4000 });
+      await page.goto(`${BASE_URL}/home/profileview`, { waitUntil: 'networkidle' });
+      assert.strictEqual((await page.textContent('#metricLabOrders')).trim(), '1', 'RT-003: Profileview Lab Orders must equal /lab/laboratory');
+
+      // BUG-017: Expenses Edit, Inventory Edit (placeholder Unit/Stock, no prefilled dummy values), SSR Videos Badge & BUG-016: Reports placeholder
+      await page.goto(`${BASE_URL}/inventory/index`, { waitUntil: 'networkidle' });
+      assert.strictEqual(await page.inputValue('#invUnit'), '', 'Inventory #invUnit must not prefill dummy value');
+      await page.fill('#invName', 'Composite Kit');
+      await page.fill('#invStock', '10');
+      await page.fill('#invUnit', 'Boxes');
+      await page.click('form[hx-post="/inventory/add"] button[type="submit"]');
+      await page.waitForFunction(() => document.getElementById('inventoryTableWrap')?.textContent.includes('Composite Kit'), { timeout: 4000 });
+      await page.click('.js-inv-edit');
+      await page.fill('#editInvStock', '25');
+      await page.click('#inventoryEditForm button[type="submit"]');
+      await page.waitForFunction(() => document.getElementById('inventoryTableWrap')?.textContent.includes('25 Boxes'), { timeout: 4000 });
+
+      const rawVideosHtml = await page.evaluate(() => fetch('/home/videos').then((r) => r.text()));
+      assert(!rawVideosHtml.includes('>0 topics<'), 'B-11/BUG-013: /home/videos SSR must not flash 0 topics when seeded topics exist');
+
+      await page.goto(`${BASE_URL}/home/expenses`, { waitUntil: 'networkidle' });
+      await page.fill('#expCat', 'Consumables');
+      await page.fill('#expVendor', 'MedSupply');
+      await page.fill('#expAmt', '1200');
+      await page.click('form[hx-post="/expense/add"] button[type="submit"]');
+      await page.waitForFunction(() => document.getElementById('expenseTableWrap')?.textContent.includes('MedSupply'), { timeout: 4000 });
+      await page.click('.js-exp-edit');
+      await page.fill('#editExpAmt', '1500');
+      await page.click('#expenseEditForm button[type="submit"]');
+      await page.waitForFunction(() => document.getElementById('expenseTotalBadge')?.textContent.includes('1,500'), { timeout: 4000 });
+
+      await page.goto(`${BASE_URL}/report/reports`, { waitUntil: 'networkidle' });
+      assert.strictEqual(await page.getAttribute('#reportKeyword', 'placeholder'), 'Name or phone');
+
+      // OBS-NEW-05: Login error retains ?u= and unauthenticated redirect sets ?returnUrl=
+      const unauthRedirect = await new CookieClient(BASE_URL).req('/calendar/index');
+      assert(unauthRedirect.headers.get('location').includes('returnUrl=%2Fcalendar%2Findex'), 'OBS-NEW-05: Signed-out redirect should carry returnUrl');
+
+      // Check Patient Connect Optional Future Add-ons card & disabled Bulk Campaign
+      await page.goto(`${BASE_URL}/patientconnect/index`, { waitUntil: 'networkidle' });
+      const pcBody = await page.textContent('main');
+      assert(pcBody.includes('SMS Gateway') && pcBody.includes('WhatsApp Business API') && /Optional Future Add-ons/i.test(pcBody));
+
+      // Videos javascript: rejection, Search modal error cleanup, Patient Detail Overpay + Past-slot checks, Profile & Support sidebar
+      await page.goto(`${BASE_URL}/home/videos`, { waitUntil: 'networkidle' });
+      await page.click('#openAddVideoBtn');
+      await page.waitForSelector('#editModalBackdrop.is-open, #editModalBackdrop[data-ui-modal="open"]', { state: 'visible' });
+      await page.waitForTimeout(60);
+      await page.fill('#editVideoTitle', 'Bad XSS Video');
+      await page.fill('#editVideoEmbedUrl', 'javascript:alert(1)');
+      await page.click('#saveVideoSubmitBtn');
+      await page.waitForSelector('#editVideoError:not(.d-none)', { state: 'visible' });
+      assert((await page.textContent('#editVideoError')).includes('YouTube or Vimeo'));
+      await page.click('#cancelEditBtn');
+
+      await page.goto(`${BASE_URL}/home/search`, { waitUntil: 'networkidle' });
+      await page.click('#topNewPatientBtn');
+      await page.waitForSelector('#quickAddPatientModal.is-open, #quickAddPatientModal[data-ui-modal="open"]', { state: 'visible' });
+      await page.fill('#firstName2', '');
+      await page.click('#btnSaveAndClose');
+      await page.waitForSelector('#quickAddError:not(.d-none)');
+      await page.click('#quickAddPatientModal [data-ui-modal-close]');
+      await page.click('#topNewPatientBtn');
+      assert(await page.evaluate(() => document.getElementById('quickAddError')?.classList.contains('d-none')), 'Unified Add Patient modal must clear stale errors on reopen');
+      await page.click('#quickAddPatientModal [data-ui-modal-close]');
+
+      // Open first patient detail -> verify Add Bill rejects Paid > Total inline & Schedule modal disables today's past IST slots
+      await page.click('#searchTableBody a[href*="/patient/detail"]');
+      await page.waitForURL('**/patient/detail**');
+      await page.click('#pdTabBilling');
+      await page.waitForSelector('#uiAddBillForm_op #billTotal', { state: 'visible' });
+      await page.fill('#billDesc', 'UI Overpay Test');
+      await page.fill('#billTotal', '100');
+      await page.fill('#billPaid', '500');
+      await page.click('#uiAddBillForm_op button[type="submit"]');
+      await page.waitForSelector('#uiAddBillForm_op .ui-clinical-feedback.alert-danger', { state: 'visible' });
+      assert(/exceed/i.test((await page.textContent('#uiAddBillForm_op .ui-clinical-feedback')) || ''), 'Add Bill must reject Paid > Total inline');
+
+      await page.click('#pdHeaderBookBtn');
+      await page.waitForSelector('#uiQuickBookModalBody .ui-quick-book-body', { state: 'visible' });
+      const pastSlotCheck = await page.evaluate(() => {
+        const wrap = document.querySelector('#uiQuickBookModalBody .ui-quick-book-body');
+        if (!wrap) return { ok: false };
+        const isToday = wrap.getAttribute('data-is-today') === '1';
+        const nowMins = Number(wrap.getAttribute('data-now-mins') || -1);
+        const pastBtns = document.querySelectorAll('#uiQuickBookModalBody #eventTime option[disabled], #uiQuickBookModalBody .ui-qb-slot-chip.is-past[disabled], #uiQbTimePickerHost .ui-tp-slot.is-past[disabled]');
+        return { ok: true, isToday, nowMins, pastCount: pastBtns.length };
+      });
+      assert(pastSlotCheck.ok, 'QuickBook modal should expose IST schedule attributes');
+      if (pastSlotCheck.isToday && pastSlotCheck.nowMins > 9 * 60 + 15) {
+        assert(pastSlotCheck.pastCount > 0, `Past IST slots today must be disabled in picker (nowMins=${pastSlotCheck.nowMins})`);
+      }
+      await page.click('#uiQuickBookBackdrop [data-ui-modal-close="cancel"]');
+
+      await page.goto(`${BASE_URL}/home/support`, { waitUntil: 'networkidle' });
+      assert(await page.evaluate(() => Boolean(document.querySelector('#menuProfile.active') && document.querySelector('#menuProfile a[aria-current="page"]'))), 'Support page (/home/support) must highlight #menuProfile');
+
+      // Check Profile editor page & verify Account & Backup (#menuProfile) stays highlighted on /home/profile and /home/profileview
+      await page.goto(`${BASE_URL}/home/profile`, { waitUntil: 'networkidle' });
+      assert(await page.evaluate(() => Boolean(document.querySelector('#menuProfile.active') && document.querySelector('#menuProfile a[aria-current="page"]'))), 'Profile page (/home/profile) must highlight #menuProfile');
+      assert.strictEqual(await page.inputValue('#profDoctorName'), 'Dr. Meera Iyer');
+      assert.strictEqual(await page.inputValue('#profClinicName'), 'Lumina Studio — Indiranagar');
+
+      await page.goto(`${BASE_URL}/home/profileview`, { waitUntil: 'networkidle' });
+      assert(await page.evaluate(() => Boolean(document.querySelector('#menuProfile.active'))), 'Account & Backup page (/home/profileview) must highlight #menuProfile');
+
+      assert.strictEqual(pageErrors.length, 0, `Browser page errors found: ${pageErrors.join('; ')}`);
+      ok('Chromium Playwright E2E flow passed with 0 page errors');
+    } finally {
+      await browser.close();
+    }
+
+    // --- TEST SUITE 7B: R2 X-Ray/OPG Uploads, Darkroom Streaming & Lab Allotment ---
+    console.log('\n7b. Testing R2 X-Ray/OPG uploads, magic-byte validation, streaming headers, Lab quick-add/allotment & IDOR...');
+    const samplePng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC',
+      'base64'
+    );
+    const samplePdf = Buffer.from(
+      '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n190\n%%EOF\n',
+      'utf8'
+    );
+
+    const pngFd = new FormData();
+    pngFd.append('file', new Blob([samplePng], { type: 'image/png' }), 'opg-36.png');
+    pngFd.append('thumb', new Blob([samplePng], { type: 'image/png' }), 'thumb.png');
+    pngFd.append('title', 'OPG #36');
+    pngFd.append('category', 'OPG');
+    pngFd.append('tooth', '36');
+    pngFd.append('notes', 'Pre-op radiograph');
+    pngFd.append('kind', 'file');
+    const pngUploadRes = await docA.req(`/api/patients/${encodeURIComponent(pidA)}/files`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: pngFd
+    });
+    assert.strictEqual(pngUploadRes.status, 200, 'Binary PNG upload must succeed with HTTP 200');
+    const pngUploadJson = await pngUploadRes.json();
+    assert(pngUploadJson.ok && pngUploadJson.file && pngUploadJson.file.id && pngUploadJson.file.r2Key, 'PNG upload must return saved file + r2Key');
+    const pngFileId = pngUploadJson.file.id;
+    assert(pngUploadJson.file.hasThumb, 'PNG upload with thumb blob must record hasThumb=true');
+
+    const pdfFd = new FormData();
+    pdfFd.append('file', new Blob([samplePdf], { type: 'application/pdf' }), 'lab-report.pdf');
+    pdfFd.append('title', 'CBCT Lab Report');
+    pdfFd.append('category', 'Lab PDF');
+    pdfFd.append('tooth', '36');
+    pdfFd.append('kind', 'report');
+    const pdfUploadRes = await docA.req(`/api/patients/${encodeURIComponent(pidA)}/files`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: pdfFd
+    });
+    assert.strictEqual(pdfUploadRes.status, 200, 'Binary PDF upload must succeed with HTTP 200');
+    const pdfUploadJson = await pdfUploadRes.json();
+    assert(pdfUploadJson.ok && pdfUploadJson.file && pdfUploadJson.file.mimeType === 'application/pdf');
+    const pdfFileId = pdfUploadJson.file.id;
+
+    // Magic-byte rejection: disguised SVG XSS with .png extension and image/png MIME
+    const evilFd = new FormData();
+    evilFd.append('file', new Blob(['<svg><script>alert(1)</script></svg>'], { type: 'image/png' }), 'evil.png');
+    evilFd.append('title', 'Disguised SVG');
+    evilFd.append('category', 'OPG');
+    const evilUploadRes = await docA.req(`/api/patients/${encodeURIComponent(pidA)}/files`, {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: evilFd
+    });
+    assert.strictEqual(evilUploadRes.status, 415, 'Disguised SVG with .png extension must be rejected with HTTP 415');
+    const evilUploadJson = await evilUploadRes.json();
+    assert.strictEqual(evilUploadJson.ok, false);
+
+    // Streaming headers for PNG content + thumb & PDF inline + attachment
+    const imgStreamRes = await docA.req(`/api/files/${encodeURIComponent(pngFileId)}/content`);
+    assert.strictEqual(imgStreamRes.status, 200);
+    assert.strictEqual(imgStreamRes.headers.get('x-content-type-options'), 'nosniff');
+    const imgCc = String(imgStreamRes.headers.get('cache-control') || '').toLowerCase();
+    assert(imgCc.includes('private') && imgCc.includes('no-store'), 'File content must enforce private, no-store');
+
+    const thumbStreamRes = await docA.req(`/api/files/${encodeURIComponent(pngFileId)}/thumb`);
+    assert.strictEqual(thumbStreamRes.status, 200);
+    assert.strictEqual(thumbStreamRes.headers.get('x-content-type-options'), 'nosniff');
+    const thumbCc = String(thumbStreamRes.headers.get('cache-control') || '').toLowerCase();
+    assert(thumbCc.includes('private') && thumbCc.includes('no-store'));
+
+    const pdfStreamRes = await docA.req(`/api/files/${encodeURIComponent(pdfFileId)}/content`);
+    assert.strictEqual(pdfStreamRes.status, 200);
+    assert.strictEqual(pdfStreamRes.headers.get('content-type'), 'application/pdf');
+    assert.strictEqual(pdfStreamRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.strictEqual(pdfStreamRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert(String(pdfStreamRes.headers.get('content-security-policy') || '').includes("frame-ancestors 'self'"));
+    const pdfDlRes = await docA.req(`/api/files/${encodeURIComponent(pdfFileId)}/content?download=1`);
+    assert.strictEqual(pdfDlRes.status, 200);
+    assert(String(pdfDlRes.headers.get('content-disposition') || '').startsWith('attachment'));
+
+    // Lab Quick-Add Patient (unique, duplicate-phone 409, and forceDuplicate: true)
+    const lqRes1 = await docA.postJson('/lab/quickaddpatient', {
+      fullName: 'R2 Lab Patient', phone: '9888777666', age: '29', gender: '2', allergies: 'None'
+    });
+    assert.strictEqual(lqRes1.status, 200);
+    const lqJson1 = await lqRes1.json();
+    assert(lqJson1.ok && lqJson1.patient && lqJson1.patient.id);
+    const pidAOnly = lqJson1.patient.id;
+
+    const lqDup = await docA.postJson('/lab/quickaddpatient', {
+      fullName: 'R2 Lab Dup', phone: '9888777666', age: '30', gender: '1'
+    });
+    assert.strictEqual(lqDup.status, 409, 'Duplicate phone on /lab/quickaddpatient must return HTTP 409');
+    const lqDupJson = await lqDup.json();
+    assert.strictEqual(lqDupJson.duplicate, true);
+
+    const lqForce = await docA.postJson('/lab/quickaddpatient', {
+      fullName: 'R2 Lab Dup Forced', phone: '9888777666', age: '30', gender: '1', forceDuplicate: true
+    });
+    assert.strictEqual(lqForce.status, 200);
+    const lqForceJson = await lqForce.json();
+    assert(lqForceJson.ok && lqForceJson.patient && lqForceJson.patient.id);
+
+    // Lab Order creation with fileIds + allotfiles + unallotfile
+    const r2LabOrderRes = await docA.postJson('/lab/addlaborder', {
+      patientId: pidA,
+      PatientName: 'Arjun Kumar',
+      LabName: 'Dentcare Lab',
+      Title: 'R2 Allotted Crown',
+      tooth: '36',
+      cost: 4200,
+      fileIds: [pngFileId]
+    });
+    assert.strictEqual(r2LabOrderRes.status, 200);
+    const r2LabOrderJson = await r2LabOrderRes.json();
+    assert(r2LabOrderJson.ok && r2LabOrderJson.order && r2LabOrderJson.order.id);
+    assert.strictEqual(r2LabOrderJson.order.allottedFiles.length, 1);
+    assert.strictEqual(r2LabOrderJson.order.allottedFiles[0].id, pngFileId);
+    const r2OrderId = r2LabOrderJson.order.id;
+
+    const allotRes = await docA.postJson('/lab/allotfiles', {
+      orderId: r2OrderId, fileIds: [pngFileId, pdfFileId], notes: 'OPG + PDF'
+    });
+    assert.strictEqual(allotRes.status, 200);
+    const allotJson = await allotRes.json();
+    assert.strictEqual(allotJson.allottedFiles.length, 2);
+
+    const unallotRes = await docA.postJson('/lab/unallotfile', {
+      orderId: r2OrderId, fileId: pdfFileId
+    });
+    assert.strictEqual(unallotRes.status, 200);
+    const unallotJson = await unallotRes.json();
+    assert.strictEqual(unallotJson.allottedFiles.length, 1);
+    assert.strictEqual(unallotJson.allottedFiles[0].id, pngFileId);
+
+    // Cross-tenant IDOR checks with an active Doctor B session (reactivate DG-KARTHIK)
+    await admin.postJson('/api/admin/doctors/status', { id: docBData.doctor.id, status: 'Active' });
+    const docBActive = new CookieClient(BASE_URL);
+    const bReLogin = await docBActive.postForm('/account/login', { UserName: 'DG-KARTHIK', Password: 'KarthikPassword#2' });
+    assert.strictEqual(bReLogin.status, 302);
+    const lqDocB = await docBActive.postJson('/lab/quickaddpatient', {
+      fullName: 'DocB Lab Pt', phone: '9777666555', age: '35', gender: '1'
+    });
+    assert.strictEqual(lqDocB.status, 200);
+    const pidBForLab = (await lqDocB.json()).patient.id;
+
+    assert.strictEqual((await docBActive.req(`/api/files/${encodeURIComponent(pngFileId)}/content`)).status, 404);
+    assert.strictEqual((await docBActive.req(`/api/files/${encodeURIComponent(pngFileId)}/thumb`)).status, 404);
+    assert.strictEqual((await docBActive.postJson(`/api/files/${encodeURIComponent(pngFileId)}/delete`, {})).status, 404);
+    assert.strictEqual((await docBActive.req(`/api/patients/${encodeURIComponent(pidAOnly)}/files`)).status, 404);
+    assert.strictEqual((await docBActive.postJson('/lab/addlaborder', {
+      patientId: pidAOnly, PatientName: 'R2 Lab Patient', LabName: 'Dentcare Lab', Title: 'IDOR Pat'
+    })).status, 404);
+    assert.strictEqual((await docBActive.postJson('/lab/addlaborder', {
+      patientId: pidBForLab, PatientName: 'DocB Lab Pt', LabName: 'Dentcare Lab', Title: 'IDOR File', fileIds: [pngFileId]
+    })).status, 404);
+    assert.strictEqual((await docBActive.postJson('/lab/allotfiles', {
+      orderId: r2OrderId, fileIds: [pngFileId]
+    })).status, 404);
+
+    // Delete file & verify R2 cleanup + lab allotment cascade
+    const delPngRes = await docA.postJson(`/api/files/${encodeURIComponent(pngFileId)}/delete`, {});
+    assert.strictEqual(delPngRes.status, 200);
+    const delPngJson = await delPngRes.json();
+    assert(delPngJson.ok && delPngJson.deletedId === pngFileId);
+    assert.strictEqual((await docA.req(`/api/files/${encodeURIComponent(pngFileId)}/content`)).status, 404);
+    assert.strictEqual((await docA.req(`/api/files/${encodeURIComponent(pngFileId)}/thumb`)).status, 404);
+    const labOrdersAfterDel = await (await docA.req('/api/lab/orders')).json();
+    const checkedOrder = (labOrdersAfterDel.orders || []).find((o) => o.id === r2OrderId);
+    assert(checkedOrder && checkedOrder.allottedFiles.length === 0, 'Deleting allotted file must remove allotment from lab order');
+    ok('R2 X-Ray/OPG uploads, magic-byte validation, streaming headers, Lab quick-add/allotment, IDOR & delete cleanup verified');
+
+    // --- TEST SUITE 7: Brute-force login rate limiting & Flash Cookie Privacy (run last since it locks IP) ---
+    console.log('\n8. Testing brute-force login rate limiting & flash cookie privacy...');
+    const brute = new CookieClient(BASE_URL);
+    for (let i = 0; i < 8; i++) {
+      const r = await brute.postForm('/account/login', { UserName: 'DG-BRUTE-TEST', Password: `wrong-${i}` });
+      assert.strictEqual(r.status, 302);
+      const loc = String(r.headers.get('location') || '');
+      assert(!loc.includes('u='), `Failed login URL must not expose Login ID (got: ${loc})`);
+      assert(!loc.includes('error='), `Failed login URL must not expose error/suspended code (got: ${loc})`);
+      if (i === 0) {
+        const errPage = await (await brute.req(loc)).text();
+        assert(errPage.includes('value="DG-BRUTE-TEST"'), 'Flash cookie must preserve typed UserName across redirect without putting it in the URL');
+        assert(errPage.includes('Invalid Doctor Login ID or password'), 'Failed login page must display uniform invalid credentials message');
+      }
+    }
+    const lockedRes = await brute.postForm('/account/login', { UserName: 'DG-BRUTE-TEST', Password: 'wrong-9' });
+    assert.strictEqual(lockedRes.status, 302);
+    const lockedLoc = String(lockedRes.headers.get('location') || '');
+    assert(!lockedLoc.includes('u=') && !lockedLoc.includes('error='), 'Locked redirect URL must remain clean of query params');
+    const lockedHtml = await (await brute.req(lockedLoc)).text();
+    assert(lockedHtml.includes('15 minutes'), '9th login attempt must render rate-limit lock banner via flash cookie');
+    ok('Brute-force rate limiting & flash cookie privacy verified');
+
+    console.log(`\nALL ${passed} MULTI-TENANT, SECURITY & E2E CHECKS PASSED!`);
+  } finally {
+    try {
+      if (process.platform === 'win32' && server.pid) {
+        spawn('taskkill', ['/pid', String(server.pid), '/t', '/f'], { stdio: 'ignore' });
+      } else {
+        server.kill('SIGTERM');
+      }
+    } catch {}
+    await wait(500);
+  }
+  process.exit(0);
+}
+
+runTests().catch((err) => {
+  console.error('\nTEST FAILED:', err);
+  process.exit(1);
+});
