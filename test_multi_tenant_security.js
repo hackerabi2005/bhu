@@ -18,7 +18,7 @@ async function launchBrowser() {
 const PORT = 8799;
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const ADMIN_PASS = 'TestAdminPass#2026!';
-const AUTH_SECRET = 'dentagram-local-test-secret-key-at-least-32-chars-long';
+const AUTH_SECRET = process.env.TEST_AUTH_SECRET || 'local-dev-only-test-secret-do-not-use-in-prod';
 
 function wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
@@ -166,7 +166,10 @@ async function runTests() {
     assert.strictEqual(loginRes.status, 200);
     const loginHtml = await loginRes.text();
     assert(loginHtml.includes('Dentagram'), 'Login page must display Dentagram branding');
-    assert(!/Naveena|Ramnath|drnaveena/i.test(loginHtml), 'Login page must have zero hardcoded Naveena Ramnath references');
+    if (process.env.LEGACY_DOCTOR_PATTERN) {
+      assert(!new RegExp(process.env.LEGACY_DOCTOR_PATTERN, 'i').test(loginHtml), 'Login page must have zero hardcoded legacy doctor references');
+    }
+    assert(!/@gmail\.com/i.test(loginHtml), 'Login page must not contain personal @gmail.com references');
     assert(!loginHtml.includes('?v=19'), 'Login page must not reference stale v=19 assets');
     assert(loginRes.headers.get('content-security-policy'), 'CSP header must be present');
     assert.strictEqual(loginRes.headers.get('x-frame-options'), 'DENY');
@@ -271,7 +274,10 @@ async function runTests() {
     assert(docAHome.includes('Dr. Priya Nair'), 'Dashboard must show Dr. Priya name');
     assert(docAHome.includes('Anna Nagar Branch'), 'Dashboard branch selector must show Anna Nagar Branch');
     assert(/Total collected/i.test(docAHome), 'Dashboard must display financial KPI strip');
-    assert(!/Naveena|Ramnath/i.test(docAHome), 'Dashboard must not leak old doctor name');
+    if (process.env.LEGACY_DOCTOR_PATTERN) {
+      assert(!new RegExp(process.env.LEGACY_DOCTOR_PATTERN, 'i').test(docAHome), 'Dashboard must not leak old doctor name');
+    }
+    assert(!/@gmail\.com/i.test(docAHome), 'Dashboard must not leak personal @gmail.com addresses');
     ok('Doctor A onboarding complete and dynamic branding verified');
 
     const docB = new CookieClient(BASE_URL);
@@ -727,7 +733,7 @@ async function runTests() {
       // Admin login & create a fresh doctor via UI
       await page.goto(`${BASE_URL}/admin/login`, { waitUntil: 'networkidle' });
       await page.fill('#adminPassword', ADMIN_PASS);
-      await Promise.all([page.waitForURL('**/admin/doctors'), page.click('button[type="submit"]')]);
+      await Promise.all([page.waitForURL('**/admin/doctors'), page.click('form[action="/admin/login"] button[type="submit"]')]);
       await page.waitForSelector('#doctorsTbody');
 
       await page.fill('#newLoginId', 'DG-BROWSER-1');
@@ -753,7 +759,7 @@ async function runTests() {
       await page.goto(`${BASE_URL}/account/login`, { waitUntil: 'networkidle' });
       await page.fill('#UserName', 'DG-BROWSER-1');
       await page.fill('#Password', 'BrowserDoc#2026');
-      await Promise.all([page.waitForURL('**/onboarding/profile'), page.click('button[type="submit"]')]);
+      await Promise.all([page.waitForURL('**/onboarding/profile'), page.click('#loginForm button[type="submit"]')]);
 
       await page.fill('#doctorName', 'Dr. Meera Iyer');
       await page.fill('#clinicName', 'Lumina Studio — Indiranagar');
@@ -764,7 +770,7 @@ async function runTests() {
       await page.fill('#branch2Name', 'HSR Extension');
       await page.fill('#address', '42 80 Feet Road, Koramangala');
       await page.fill('#city', 'Bengaluru');
-      await Promise.all([page.waitForURL('**/home/index'), page.click('button[type="submit"]')]);
+      await Promise.all([page.waitForURL('**/home/index'), page.click('#onboardingForm button[type="submit"]')]);
 
       // A-12: Clinic name with em-dash must not duplicate in document.title
       const dashTitle = await page.title();
@@ -900,8 +906,9 @@ async function runTests() {
       // A-05: Consultation Add Procedure & Add Rx update tables immediately in place (CSP-safe HTMX!)
       await page.click('a[href*="/dental/consultation"]');
       await page.waitForURL('**/dental/consultation**');
-      await page.click('#tab2');
-      await page.waitForSelector('#procName');
+      assert(!(await page.isVisible('#tab2')), 'v46 desktop Visit Cart must hide duplicate Procedures tab #tab2');
+      assert(!(await page.isVisible('#tab3')), 'v46 desktop Visit Cart must hide duplicate Rx tab #tab3');
+      await page.waitForSelector('#procName', { state: 'visible' });
       await page.fill('#procTooth', '16');
       await page.fill('#procName', 'Root Canal Treatment');
       await page.fill('#procCost', '4500');
@@ -911,8 +918,7 @@ async function runTests() {
         return s2 && s2.textContent.includes('Root Canal Treatment');
       }, { timeout: 4000 });
 
-      await page.click('#tab3');
-      await page.waitForSelector('#rxMedConsult');
+      await page.waitForSelector('#rxMedConsult', { state: 'visible' });
       await page.fill('#rxMedConsult', 'Azithromycin 500mg');
       await page.click('#section3 button[type="submit"]');
       await page.waitForFunction(() => {

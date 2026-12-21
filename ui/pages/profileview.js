@@ -21,10 +21,14 @@
       }
 
       function refreshMetrics(force) {
-        var req = (window.pulseLocalStore && typeof window.pulseLocalStore.sync === 'function')
-          ? window.pulseLocalStore.sync(Boolean(force))
-          : fetch('/api/local-store', { credentials: 'same-origin' }).then(function (r) { return r.json(); });
-        req.then(applyMetrics).catch(function () {});
+        var req = fetch('/api/local-store' + (force ? ('?_ts=' + Date.now()) : ''), { credentials: 'same-origin', cache: 'no-store' })
+          .then(function (r) {
+            if (!r.ok) throw new Error('Could not load backup metrics (HTTP ' + r.status + ').');
+            return r.json();
+          });
+        req.then(applyMetrics).catch(function (err) {
+          showFeedback((err && err.message) || 'Could not load backup metrics.', true);
+        });
       }
 
       function showFeedback(text, isError) {
@@ -205,13 +209,30 @@
             if (!wrap.ok || !wrap.data || !wrap.data.ok) {
               throw new Error((wrap.data && wrap.data.error) || 'Could not update currency.');
             }
+            var nextCurrency = wrap.data.currencyCode || nextCode;
+            var nextSym = wrap.data.currencySymbol || ((window.dentagramCurrency && typeof window.dentagramCurrency.getSymbol === 'function') ? window.dentagramCurrency.getSymbol(nextCurrency) : '');
+            initCur = nextCurrency;
+            if (document.documentElement && document.documentElement.dataset) {
+              document.documentElement.dataset.currency = nextCurrency;
+              if (nextSym) document.documentElement.dataset.currencySymbol = nextSym;
+            }
+            if (window.__DENTAGRAM_DOCTOR__ && typeof window.__DENTAGRAM_DOCTOR__ === 'object') {
+              window.__DENTAGRAM_DOCTOR__.currencyCode = nextCurrency;
+              if (nextSym) window.__DENTAGRAM_DOCTOR__.currencySymbol = nextSym;
+            }
+            if (pvCurPreview) {
+              pvCurPreview.style.display = 'none';
+              pvCurPreview.textContent = '';
+            }
             if (pvCurFb) {
               pvCurFb.className = 'ui-alert ui-alert-success mt-2 mb-0';
-              pvCurFb.textContent = 'Clinic currency updated to ' + wrap.data.currencyCode + (wrap.data.convertedExisting ? ' (existing amounts converted).' : '.');
+              pvCurFb.textContent = 'Clinic currency updated to ' + nextCurrency + (wrap.data.convertedExisting ? ' (existing amounts converted).' : '.');
               pvCurFb.style.display = 'block';
             }
             if (window.dentagramSync) window.dentagramSync.notify('currency');
-            setTimeout(function () { window.location.reload(); }, 400);
+            if (window.uiNotify) window.uiNotify('Clinic currency updated to ' + nextCurrency + '.', 'success');
+            refreshMetrics(true);
+            pvCurBtn.disabled = false;
           }).catch(function (err) {
             if (pvCurFb) {
               pvCurFb.className = 'ui-error-banner mt-2 mb-0';

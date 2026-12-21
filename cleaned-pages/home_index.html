@@ -8,33 +8,8 @@
   <link rel="icon" href="/Content/images/favicon.ico">
   <link rel="stylesheet" href="/Content/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="/Content/assets/fontawesome-all.min.css">
-  <style>
-    .ui-dash-daybar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: rgba(255, 255, 255, 0.36); border-bottom: 1px solid var(--ui-glass-border-subtle, rgba(18,33,31,.08)); max-width: 100%; overflow: hidden; }
-    .ui-dash-daynav { flex: 0 0 auto; min-width: 32px; min-height: 40px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--ui-glass-border-subtle, rgba(18,33,31,.1)); border-radius: 8px; background: var(--ui-glass-bg-3, #fff); color: var(--ui-ink, #12211F); cursor: pointer; }
-    .ui-dash-daynav:hover, .ui-dash-daynav:focus-visible { background: var(--ui-mint-soft, #F0F7F6); border-color: var(--ui-teal-border, rgba(11,100,102,.28)); outline: none; }
-    .ui-dash-header { padding-bottom: 2px; }
-    #main-content .card > .card-header { background: rgba(255, 255, 255, 0.30); border-bottom: 1px solid var(--ui-glass-border-subtle, rgba(18,33,31,.08)); }
-    @media (prefers-reduced-transparency: reduce) {
-      .ui-dash-daybar, #main-content .card > .card-header { background: var(--ui-surface, #fff) !important; }
-      .ui-dash-daynav { background: var(--ui-surface, #fff) !important; border-color: var(--ui-line, rgba(18,33,31,.14)) !important; }
-    }
-    .ui-dash-daybar .DayScrollContainer { flex: 1 1 auto; min-width: 0; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 6px; scrollbar-width: thin; }
-    .ui-dash-daybar .DayScrollItem { flex: 1 1 0; min-width: 0; }
-    @media (max-width: 991px) { .ui-dash-daybar .DayScrollItem { flex: 0 0 auto; min-width: 64px; } }
-    .AppointmentTimeSection { overflow-x: hidden; }
-    .ui-dash-docdot { width: 10px; height: 10px; border-radius: 999px; background: var(--ui-teal, #0B6466); display: inline-block; flex-shrink: 0; }
-    .ui-dash-chart-box { width: 100%; height: 360px; position: relative; }
-    .ui-dash-pane { max-height: 460px; overflow-y: auto; overflow-x: hidden; }
-    .ui-dash-form .form-control.is-invalid { border-color: var(--ui-danger, #B42318); box-shadow: 0 0 0 2px rgba(180,35,24,.16); }
-    .ui-dash-gender-wrap { min-height: 38px; display: flex; align-items: center; gap: 18px; }
-    .ui-dash-radio-label { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 6px; margin: 0; cursor: pointer; }
-    .ui-dash-gap-sm { gap: 8px; }
-    .ui-dash-pointer { cursor: pointer; }
-    .ui-dash-modal-dialog { width: 100%; max-width: 620px; max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
-    .ui-dash-modal-body { overflow-y: auto; padding: 16px; }
-  </style>
 </head>
-<body>
+<body class="ui-page-home">
   <!-- UI_CLINIC_CHROME:active=dashboard -->
   <main id="main-content" role="main" class="content-wrapper">
     <div class="container-fluid py-3">
@@ -49,11 +24,46 @@
           </div>
         </div>
         <div class="ui-mob-quick-actions d-lg-none" aria-label="Quick clinic actions">
-          <button type="button" id="homeNewPatientBtn" class="btn btn-sm btn-primary" data-ui-new-patient="1" data-ui-magnetic="1"><i class="fas fa-user-plus mr-1" aria-hidden="true"></i>New Patient</button>
-          <button type="button" class="btn btn-sm btn-outline-primary" data-ui-action="quick-book"><i class="fas fa-calendar-plus mr-1" aria-hidden="true"></i>Book Slot</button>
-          <a href="/home/search" class="btn btn-sm btn-outline-secondary"><i class="fas fa-users mr-1" aria-hidden="true"></i>Patients</a>
+          <button type="button" id="homeNewPatientBtn" class="btn btn-sm btn-primary" data-ui-new-patient="1" data-ui-magnetic="1" data-ui-event="new_patient"><i class="fas fa-user-plus mr-1" aria-hidden="true"></i>New Patient</button>
+          <button type="button" class="btn btn-sm btn-outline-primary" data-ui-action="quick-book" data-ui-event="book_slot"><i class="fas fa-calendar-plus mr-1" aria-hidden="true"></i>Book Slot</button>
+          <a href="/home/search" class="btn btn-sm btn-outline-secondary" data-ui-event="nav_patients"><i class="fas fa-users mr-1" aria-hidden="true"></i>Patients</a>
         </div>
       </div>
+
+      <section id="homeGettingStartedCard" class="card ui-getting-started p-3 mb-3 d-none" aria-labelledby="gsHeading">
+        <div class="d-flex flex-wrap align-items-center justify-content-between mb-2">
+          <div>
+            <h2 id="gsHeading" class="h6 m-0 font-weight-bold">Getting started with your clinic</h2>
+            <p class="small text-muted m-0">Complete these quick steps to get your chairside workspace ready.</p>
+          </div>
+          <div class="d-flex align-items-center ui-dash-gap-sm">
+            <span id="gsProgressBadge" class="badge ui-badge ui-badge-teal tabular-nums">0/5</span>
+            <button type="button" id="gsDismissBtn" class="btn btn-xs btn-outline-secondary" aria-label="Dismiss getting started checklist">Dismiss</button>
+          </div>
+        </div>
+        <ul class="list-unstyled m-0 ui-getting-started-list">
+          <li class="ui-getting-started-item d-flex align-items-center justify-content-between py-2 border-top" data-gs-step="timings">
+            <span class="small"><i class="far fa-clock mr-2 text-muted" aria-hidden="true"></i>Set clinic timings</span>
+            <a href="/home/settings?tab=timings" class="btn btn-xs btn-outline-secondary" data-ui-event="gs_timings">Configure</a>
+          </li>
+          <li class="ui-getting-started-item d-flex align-items-center justify-content-between py-2 border-top" data-gs-step="patient">
+            <span class="small"><i class="fas fa-user-plus mr-2 text-muted" aria-hidden="true"></i>Add your first patient</span>
+            <button type="button" class="btn btn-xs btn-outline-secondary" data-ui-new-patient="1" data-ui-event="gs_add_patient">Add Patient</button>
+          </li>
+          <li class="ui-getting-started-item d-flex align-items-center justify-content-between py-2 border-top" data-gs-step="appointment">
+            <span class="small"><i class="far fa-calendar-plus mr-2 text-muted" aria-hidden="true"></i>Book your first appointment</span>
+            <button type="button" class="btn btn-xs btn-outline-secondary" data-ui-action="quick-book" data-ui-event="gs_book">Book Slot</button>
+          </li>
+          <li class="ui-getting-started-item d-flex align-items-center justify-content-between py-2 border-top" data-gs-step="consultation">
+            <span class="small"><i class="fas fa-stethoscope mr-2 text-muted" aria-hidden="true"></i>Record your first consultation</span>
+            <a href="/home/search" class="btn btn-xs btn-outline-secondary" data-ui-event="gs_consult">Open Patients</a>
+          </li>
+          <li class="ui-getting-started-item d-flex align-items-center justify-content-between py-2 border-top" data-gs-step="invoice">
+            <span class="small"><i class="fas fa-file-invoice-dollar mr-2 text-muted" aria-hidden="true"></i>Create your first invoice</span>
+            <a href="/report/reports?module=billing" class="btn btn-xs btn-outline-secondary" data-ui-event="gs_invoice">Open Billing</a>
+          </li>
+        </ul>
+      </section>
 
       <div id="divalertApptNotification"></div>
 
@@ -62,7 +72,7 @@
           <div class="card mb-3">
             <div class="card-header py-2 px-3 d-flex flex-wrap align-items-center justify-content-between ui-dash-gap-sm">
               <div class="cardHeadingText mb-0">Appointment Slots</div>
-              <button type="button" id="homeBookNextSlotBtn" class="btn btn-sm btn-primary" data-ui-magnetic="1">Book Next Slot</button>
+              <button type="button" id="homeBookNextSlotBtn" class="btn btn-sm btn-primary" data-ui-magnetic="1" data-ui-event="book_next_slot">Book Next Slot</button>
             </div>
             <div id="appointmentDayScroll" data-day-offset="0">
               <div class="ui-dash-daybar">
@@ -115,14 +125,27 @@
               </nav>
               <div class="tab-content" id="myTabContent">
                 <div role="tabpanel" class="tab-pane active show ui-dash-pane" id="todayAppointment" aria-labelledby="tabTodayAppt">
-                  <div class="p-3"><div class="ui-loading-skeleton mb-2" style="height:44px;"></div><div class="ui-loading-skeleton" style="height:44px;"></div></div>
+                  <div class="p-3"><div class="ui-loading-skeleton mb-2 ui-h-44"></div><div class="ui-loading-skeleton ui-h-44"></div></div>
                 </div>
                 <div role="tabpanel" class="tab-pane ui-dash-pane d-none" id="todayCheckin" aria-labelledby="tabTodayCheckin">
-                  <div class="p-3"><div class="ui-loading-skeleton" style="height:44px;"></div></div>
+                  <div class="p-3"><div class="ui-loading-skeleton ui-h-44"></div></div>
                 </div>
               </div>
             </div>
           </div>
+
+          <section class="card ui-recall-card mb-3" id="homeRecallCard" aria-labelledby="homeRecallHeading">
+            <div class="card-header py-2 px-3 d-flex align-items-center justify-content-between ui-dash-gap-sm">
+              <h2 id="homeRecallHeading" class="cardHeadingText mb-0">Patients due for recall</h2>
+              <div class="d-flex align-items-center ui-dash-gap-sm">
+                <span id="homeRecallCount" class="badge badge-pill badge-secondary no-dot tabular-nums">0</span>
+                <a href="/patientconnect/index" class="small" data-ui-event="nav_recalls">View all</a>
+              </div>
+            </div>
+            <div id="homeRecallList" class="p-3">
+              <div class="small text-muted">No follow-up recalls due right now.</div>
+            </div>
+          </section>
 
           <div class="card" id="recentActivityPanel">
             <div class="card-header py-2 px-3 d-flex align-items-center justify-content-between ui-dash-gap-sm">
@@ -132,7 +155,7 @@
               </div>
             </div>
             <div id="recentActivity">
-              <div class="p-3"><div class="ui-loading-skeleton mb-2" style="height:40px;"></div><div class="ui-loading-skeleton" style="height:40px;"></div></div>
+              <div class="p-3"><div class="ui-loading-skeleton mb-2 ui-h-40"></div><div class="ui-loading-skeleton ui-h-40"></div></div>
             </div>
           </div>
         </div>
@@ -162,6 +185,6 @@
     </div>
   </main>
 
-  <script src="/ui/pages/home_index.js?v=44" defer></script>
+  <script src="/ui/pages/home_index.js" defer></script>
 </body>
 </html>

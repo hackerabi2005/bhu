@@ -1,0 +1,104 @@
+name: Dentagram CI
+
+on:
+  push:
+    branches:
+      - main
+      - maini
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Build, Syntax, Budgets & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: 'true'
+      TEST_AUTH_SECRET: ci-ephemeral-test-secret-do-not-use-in-prod
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Rust toolchain (for offline WASM unit tests in verify)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install dependencies
+        # Installs playwright, wrangler, and transitive esbuild used by scripts/build-assets.js
+        run: npm ci
+
+      - name: Build static assets & template bundle
+        run: npm run build:assets
+
+      - name: Check JS syntax
+        run: |
+          set -e
+          for f in $(find src lib scripts ui -type f -name '*.js' ! -name '*.min.js' | sort); do
+            node --check "$f"
+          done
+          echo "All JS files passed node --check"
+
+      - name: Check built asset size budgets
+        run: |
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const zlib = require('zlib');
+            function dirSize(dir) {
+              let total = 0;
+              for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+                const p = path.join(dir, e.name);
+                total += e.isDirectory() ? dirSize(p) : fs.statSync(p).size;
+              }
+              return total;
+            }
+            function fileStats(p) {
+              const buf = fs.readFileSync(p);
+              return { bytes: buf.length, gzipBytes: zlib.gzipSync(buf).length };
+            }
+            const uiCss = fileStats('public/ui/ui.css');
+            const uiFlows = fileStats('public/ui/ui-flows.js');
+            const tokensCss = fileStats('public/ui/tokens.css');
+            const templates = fileStats('src/generated/templates.js');
+            // ui.css budget leaves headroom for Wave 2 inline <style> consolidation (90..92-inline.css) + 70-utilities.css.
+            const checks = [
+              { label: 'public/ui/tokens.css', bytes: tokensCss.bytes, maxKb: 10 },
+              { label: 'public/ui/tokens.css (gzip)', bytes: tokensCss.gzipBytes, maxKb: 4 },
+              { label: 'public/ui/ui.css', bytes: uiCss.bytes, maxKb: 250 },
+              { label: 'public/ui/ui.css (gzip)', bytes: uiCss.gzipBytes, maxKb: 45 },
+              { label: 'public/ui/ui-flows.js', bytes: uiFlows.bytes, maxKb: 260 },
+              { label: 'public/ui/ui-flows.js (gzip)', bytes: uiFlows.gzipBytes, maxKb: 80 },
+              { label: 'public/ui/', bytes: dirSize('public/ui'), maxKb: 1200 },
+              { label: 'src/generated/templates.js', bytes: templates.bytes, maxKb: 400 },
+              { label: 'src/generated/templates.js (gzip)', bytes: templates.gzipBytes, maxKb: 75 }
+            ];
+            let failed = false;
+            for (const c of checks) {
+              const kb = (c.bytes / 1024).toFixed(1);
+              const ok = c.bytes <= c.maxKb * 1024;
+              console.log((ok ? 'OK   ' : 'FAIL ') + c.label + ': ' + kb + ' KiB (budget ' + c.maxKb + ' KiB)');
+              if (!ok) failed = true;
+            }
+            if (failed) process.exit(1);
+          "
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run cycle-2 verification (isolated Wrangler D1 + ASSETS.json + WASM)
+        run: npm run verify
+
+      - name: Run multi-tenant security & Playwright E2E suite
+        run: npm run test:security

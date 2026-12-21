@@ -71,7 +71,9 @@
             var ok = document.execCommand && document.execCommand('copy');
             document.body.removeChild(ta);
             if (ok) { markCopied(); return; }
-          } catch (e) {}
+          } catch (e) {
+            console.warn('Clipboard fallback copy failed', e);
+          }
           showAlert('Could not access clipboard automatically. Please copy the credentials manually.', true);
         }
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -164,13 +166,13 @@
           var totPts = Number(st.totalPatients != null ? st.totalPatients : actPts);
           var ptCell = totPts > actPts ? (esc(actPts) + ' <span class="small text-muted">(' + esc(totPts) + ' total)</span>') : esc(actPts);
           return '<tr>' +
-            '<td data-label="Login ID" style="white-space:nowrap;"><div><strong>' + esc(d.loginId) + '</strong><div class="small text-muted">' + esc(d.email || '') + '</div></div></td>' +
+            '<td data-label="Login ID" class="ui-nowrap"><div><strong>' + esc(d.loginId) + '</strong><div class="small text-muted">' + esc(d.email || '') + '</div></div></td>' +
             '<td data-label="Doctor &amp; clinic"><div><strong>' + esc(d.doctorName || 'Pending setup') + '</strong><div class="small text-muted">' + esc(d.clinicName || 'Not set yet') + '</div></div></td>' +
             '<td data-label="Status">' + statusPill + '</td>' +
             '<td data-label="Patients" class="tabular-nums">' + ptCell + '</td>' +
             '<td data-label="Collected" class="tabular-nums">' + esc(fmtClinicMoney(st.totalCollected || 0)) + '</td>' +
-            '<td data-label="Last login" class="small text-muted tabular-nums" style="white-space:nowrap;">' + esc(lastLogin) + '</td>' +
-            '<td data-label="Actions" style="white-space:nowrap;">' +
+            '<td data-label="Last login" class="small text-muted tabular-nums ui-nowrap">' + esc(lastLogin) + '</td>' +
+            '<td data-label="Actions" class="ui-nowrap">' +
               '<button type="button" class="btn btn-xs btn-outline-secondary mr-1 js-reset-pw" data-id="' + esc(d.id) + '" data-login="' + esc(d.loginId) + '">Reset PW</button>' +
               '<button type="button" class="btn btn-xs btn-outline-secondary mr-1 js-toggle-status" data-id="' + esc(d.id) + '" data-next="' + (active ? 'Suspended' : 'Active') + '">' + (active ? 'Suspend' : 'Activate') + '</button>' +
               '<button type="button" class="btn btn-xs btn-outline-danger js-delete-doc" data-id="' + esc(d.id) + '" data-login="' + esc(d.loginId) + '">Delete</button>' +
@@ -196,7 +198,9 @@
             suggestNextLoginId(list);
             renderDoctorsTable();
           })
-          .catch(function () {});
+          .catch(function (err) {
+            showAlert((err && err.message) || 'Could not load doctor accounts. Please retry.', true);
+          });
       }
 
       var searchDocInp = document.getElementById('adminDocSearch');
@@ -410,7 +414,7 @@
             adminResetModal.style.display = 'flex';
           }
           setTimeout(function () {
-            try { confirmAdminResetBtn.focus(); } catch (err) {}
+            if (confirmAdminResetBtn && typeof confirmAdminResetBtn.focus === 'function') confirmAdminResetBtn.focus();
           }, 30);
           return;
         }
@@ -473,7 +477,7 @@
             adminDelModal.style.display = 'flex';
           }
           setTimeout(function () {
-            try { confirmAdminDelBtn.focus(); } catch (err) {}
+            if (confirmAdminDelBtn && typeof confirmAdminDelBtn.focus === 'function') confirmAdminDelBtn.focus();
           }, 30);
         }
       });
