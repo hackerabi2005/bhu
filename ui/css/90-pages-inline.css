@@ -410,8 +410,9 @@ body.ui-page-admin-login {
 .ui-dc-tabs .nav-link.active { background: var(--ui-teal); color: var(--ui-on-accent); font-weight: 600; }
 .ui-dc-tooth-row { display: grid; grid-auto-flow: column; grid-auto-columns: 52px; gap: 6px; overflow-x: auto; padding: 8px 4px; -webkit-overflow-scrolling: touch; }
 .ui-dc-tooth-row + .ui-dc-tooth-row { border-top: 1px dashed var(--ui-line); margin-top: 6px; padding-top: 10px; }
-@media (min-width: 992px) {
+@media (min-width: 1200px) {
   .ui-dc-tooth-row { grid-auto-flow: row; grid-template-columns: repeat(16, minmax(0, 1fr)); overflow-x: visible; gap: 5px; }
+  .ui-dc-tooth-row .tooth { min-width: 0; }
   .ui-dc-tooth-row.ui-dc-tooth-row-ped { grid-template-columns: repeat(10, minmax(48px, 68px)); justify-content: center; gap: 8px; }
 }
 .ui-dc-tooth-row .tooth { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: space-between; width: 100%; min-width: 44px; min-height: 118px; margin: 0; padding: 6px 2px 6px; border-radius: 8px; border: 1.5px solid var(--ui-line); background: var(--ui-dental-enamel); cursor: pointer; transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
@@ -438,6 +439,23 @@ body.ui-page-admin-login {
   .ui-dc-quadrant-mode .ui-dc-tooth-art { width: 28px; height: 54px; margin-top: 2px; }
   .ui-dc-quadrant-mode .ui-dc-tooth-row .tooth .ui-dc-tooth-art img { width: 26px; height: 52px; }
   .ui-dc-quadrant-mode .ui-dc-tooth-num { font-size: var(--ui-text-xs); }
+}
+@media (max-width: 767.98px) {
+  .ui-dc-quadrant-mode .ui-dc-tooth-row,
+  .ui-dc-quadrant-mode .ui-dc-tooth-row.ui-dc-tooth-row-ped {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(var(--ui-tap, 44px), 52px);
+    grid-template-columns: none;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    gap: 6px;
+    padding: 6px 4px;
+  }
+  .ui-dc-quadrant-mode .ui-dc-tooth-row .tooth {
+    min-width: var(--ui-tap, 44px);
+    min-height: 88px;
+  }
 }
 
 /* --- cleaned-pages/doctor_onboarding.html --- */
@@ -569,6 +587,14 @@ body.ui-page-home #main-content .card > .card-header { background: rgba(255, 255
 }
 .lab-modal.lab-modal-wide {
   max-width: 680px;
+}
+@media (min-width: 768px) and (max-width: 1120px) {
+  #divLabOrder th:nth-child(6),
+  #divLabOrder td:nth-child(6),
+  #divLabOrder th:nth-child(7),
+  #divLabOrder td:nth-child(7) {
+    display: none;
+  }
 }
 .ui-lab-patient-picker {
   background: var(--ui-surface-subtle);
@@ -1106,9 +1132,30 @@ select.ui-srch-size { width: auto !important; min-width: 72px; min-height: 36px;
   #btnGoSubmit,
   #dcFollowPickBtn,
   #uiMobileSearchToggle,
-  .ui-modal-close {
+  .ui-modal-close,
+  [data-ui-date-for] {
     min-width: var(--ui-tap, 44px);
     min-height: var(--ui-tap, 44px);
+  }
+  .ui-recent-avatar {
+    width: var(--ui-tap, 44px);
+    height: var(--ui-tap, 44px);
+    min-width: var(--ui-tap, 44px);
+    min-height: var(--ui-tap, 44px);
+  }
+  #reportFromDate,
+  #reportToDate,
+  #modFromDate,
+  #modToDate {
+    min-height: var(--ui-tap, 44px);
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-width: var(--ui-tap, 44px);
+    min-height: var(--ui-tap, 44px);
+    width: var(--ui-tap, 44px);
+    height: var(--ui-tap, 44px);
+    flex-shrink: 0;
   }
   .btn-sm,
   .btn-xs,
@@ -1118,7 +1165,18 @@ select.ui-srch-size { width: auto !important; min-width: 72px; min-height: 36px;
   .ui-doc-chip-btn,
   .ui-settings-cat,
   .ui-settings-tab,
+  .ui-subnav-pill,
+  .pc-chip-btn,
+  .ui-tools-link,
+  .ui-status-step,
+  .ui-status-stepper > .ui-status-step,
+  #tabTodayAppt,
+  #tabTodayCheckin,
   .ui-pd-tab,
+  .ui-pd-filters .btn,
+  .ui-pd-accordion-head,
+  #PatientDetailsAccordions .card-header,
+  #PatientDetailsAccordions [data-toggle="collapse"],
   .js-cal-view,
   .js-settings-quick-add-btn,
   .js-settings-inline-edit,
@@ -1136,6 +1194,11 @@ select.ui-srch-size { width: auto !important; min-width: 72px; min-height: 36px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+  }
+  .ui-pd-accordion-head,
+  #PatientDetailsAccordions .card-header {
+    display: flex;
+    justify-content: space-between;
   }
 }
 

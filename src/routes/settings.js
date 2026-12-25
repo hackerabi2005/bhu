@@ -25,16 +25,23 @@ const SETTINGS_TAB_CAT = {
 const SETTINGS_REQUIRED = {
   users: ['name', 'role'],
   locations: ['name'],
-  fees: ['code', 'name', 'amount'],
+  fees: ['name', 'amount'],
   timings: ['day', 'slot1'],
-  consents: ['code', 'title'],
+  consents: ['title'],
   groups: ['name'],
-  procedures: ['code', 'name', 'cost'],
+  procedures: ['name', 'cost'],
   medical: ['name'],
   suppliers: ['name'],
   remedies: ['name'],
   packageremedies: ['name'],
   referral: ['name']
+};
+
+const SETTINGS_AUTO_CODE_PREFIX = {
+  procedures: 'PROC',
+  locations: 'BRN',
+  fees: 'FEE',
+  consents: 'CON'
 };
 
 async function handleSettingsRoutes({ request, env, d1, tenantId, doctorMeta, parsedUrl, pathname, query, method, activeKey, finish }) {
@@ -100,7 +107,8 @@ async function handleSettingsRoutes({ request, env, d1, tenantId, doctorMeta, pa
       .replace(/(<div id="settingsWorkspacePanel"[^>]*>)[\s\S]*?(<\/div>\s*<\/div>\s*<\/div>\s*<!--new Design End-->)/i, (_, openTag, closeTail) => {
         const tableUrl = `/settings/${encodeURIComponent(initKey)}/table`;
         const updatedOpen = openTag
-          .replace(/hx-get="[^"]*"/i, `hx-get="${tableUrl}"`)
+          .replace(/\s+hx-get="[^"]*"/gi, '')
+          .replace(/\s+hx-swap="[^"]*"/gi, '')
           .replace(/\s+data-initial-tab="[^"]*"/i, '')
           .replace(/\s+data-loaded-url="[^"]*"/i, '')
           .replace(/>$/, ` data-initial-tab="${esc(initKey)}" data-loaded-url="${tableUrl}">`);
@@ -208,9 +216,9 @@ async function handleSettingsRoutes({ request, env, d1, tenantId, doctorMeta, pa
       for (const [, field] of schema.cols) {
         entry[field] = sec.clampString(body[field] ?? '', 240);
       }
-      if (key === 'procedures' && !entry.code && entry.name) {
+      if (SETTINGS_AUTO_CODE_PREFIX[key] && !entry.code && (entry.name || entry.title)) {
         const cntRow = await d1.prepare(`SELECT COUNT(*) AS cnt FROM settings_items WHERE tenant_id = ? AND catalog = ?`).bind(tenantId, catalog).first();
-        entry.code = `PROC-${String(Number((cntRow && cntRow.cnt) || 0) + 1).padStart(3, '0')}`;
+        entry.code = `${SETTINGS_AUTO_CODE_PREFIX[key]}-${String(Number((cntRow && cntRow.cnt) || 0) + 1).padStart(3, '0')}`;
       }
       for (const reqField of requiredFields) {
         if (!entry[reqField]) return sendSettingsErr(`${fieldLabel(reqField)} is required.`);
@@ -222,15 +230,15 @@ async function handleSettingsRoutes({ request, env, d1, tenantId, doctorMeta, pa
         if (!rawMoney || !Number.isFinite(num) || num < 0) {
           return sendSettingsErr(`${fieldLabel(moneyField)} must be a valid non-negative amount.`);
         }
-        if (key === 'fees') entry[moneyField] = store.formatMoney(store.roundForCurrency(num, doctorMeta.currencyCode), doctorMeta.currencyCode);
+        entry[moneyField] = store.formatMoney(store.roundForCurrency(num, doctorMeta.currencyCode), doctorMeta.currencyCode);
       }
       if (!entry.status && schema.cols.some(([, f]) => f === 'status')) entry.status = 'Active';
       list = await mut.saveSettingsEntry(d1, tenantId, catalog, entry, true);
     } else if (action === 'update') {
       const targetId = sec.clampString(body.id ?? '', 80);
-      if (key === 'procedures' && !entry.code && entry.name) {
+      if (SETTINGS_AUTO_CODE_PREFIX[key] && !String(body.code || '').trim() && String(body.name || body.title || '').trim()) {
         const cntRow = await d1.prepare(`SELECT COUNT(*) AS cnt FROM settings_items WHERE tenant_id = ? AND catalog = ?`).bind(tenantId, catalog).first();
-        entry.code = `PROC-${String(Number((cntRow && cntRow.cnt) || 0) + 1).padStart(3, '0')}`;
+        body.code = `${SETTINGS_AUTO_CODE_PREFIX[key]}-${String(Number((cntRow && cntRow.cnt) || 0) + 1).padStart(3, '0')}`;
       }
       for (const reqField of requiredFields) {
         if (body[reqField] !== undefined && !String(body[reqField]).trim()) {
@@ -245,7 +253,7 @@ async function handleSettingsRoutes({ request, env, d1, tenantId, doctorMeta, pa
           if (!rawMoney || !Number.isFinite(num) || num < 0) {
             return sendSettingsErr(`${fieldLabel(moneyField)} must be a valid non-negative amount.`);
           }
-          if (key === 'fees') body[moneyField] = store.formatMoney(store.roundForCurrency(num, doctorMeta.currencyCode), doctorMeta.currencyCode);
+          body[moneyField] = store.formatMoney(store.roundForCurrency(num, doctorMeta.currencyCode), doctorMeta.currencyCode);
         }
       }
       const res = await mut.updateSettingsEntry(d1, tenantId, catalog, targetId, schema.cols, body, true);
